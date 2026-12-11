@@ -8,11 +8,16 @@
   <body>
     <!-- Minimalistyczny HUD w stylu zielonego terminala CRT / Fallout Pip-Boy -->
     <div id="hud" class="hud" aria-live="polite">
-      <!-- Lewy górny róg: licznik checkpointów + kompas -->
+      <!-- Lewy górny róg: licznik checkpointów, opcjonalny licznik towaru + kompas -->
       <section class="crt-panel hud-top-left">
         <div class="hud-header-row">
           <span class="hud-label">CHECKPOINTY:</span>
           <span id="hud-checkpoints" class="hud-value">0 / 10</span>
+        </div>
+
+        <div id="hud-cargo-row" class="hud-header-row hud-cargo-row is-hidden">
+          <span class="hud-label">TOWAR:</span>
+          <span id="hud-cargo" class="hud-value">3 / 3</span>
         </div>
 
         <div class="hud-compass-row">
@@ -42,8 +47,8 @@
 
       <!-- Prawy górny róg: prostokąt MENU (głośność dźwięków gry) + ikonka radia Lo-Fi -->
       <div class="top-right-dock">
-        <aside class="menu-widget" id="menu-widget" aria-label="Menu dźwięków gry">
-          <div class="crt-panel menu-pill" tabindex="0">
+        <aside class="menu-widget" id="menu-widget" aria-label="Menu pauzy i dźwięków gry">
+          <button id="hud-btn-menu" class="crt-panel menu-pill" type="button">
             <svg
               class="menu-icon"
               viewBox="0 0 20 18"
@@ -56,7 +61,7 @@
               <line x1="2" y1="15" x2="18" y2="15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
             </svg>
             <span class="menu-pill-text">MENU</span>
-          </div>
+          </button>
 
           <div class="menu-dropdown-wrap">
             <div class="crt-panel menu-dropdown">
@@ -166,7 +171,7 @@
           <span><b>K</b> PASEK LED</span>
           <span><b>R</b> RESET</span>
           <span><b>M</b> WYCISZ</span>
-          <span><b>MYSZ</b> KAMERA</span>
+          <span><b>ESC</b> MENU</span>
         </div>
       </section>
 
@@ -203,6 +208,46 @@
       </section>
     </div>
 
+    <!-- Ekran startowy: wybór trybu jazdy (z przyczepą lub solo) -->
+    <div id="start-overlay" class="summary-overlay" role="dialog" aria-modal="true">
+      <div class="crt-panel summary-card">
+        <div class="summary-tag">// PRZYGOTOWANIE WYPRAWY 4x4 //</div>
+        <h1 class="summary-title">GÓRSKA PRZEPRAWA</h1>
+        <p class="summary-subtitle start-question">
+          Czy chcesz podpiąć przyczepę z towarem?
+        </p>
+
+        <div class="modal-actions">
+          <button id="btn-mode-trailer" class="crt-button" type="button">
+            &gt; TAK (Z PRZYCZEPĄ)
+          </button>
+          <button id="btn-mode-solo" class="crt-button crt-button-secondary" type="button">
+            &gt; NIE (JAZDA SOLO)
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Menu pauzy (klawisz ESC lub kliknięcie MENU w HUD) -->
+    <div id="pause-overlay" class="summary-overlay is-hidden" role="dialog" aria-modal="true">
+      <div class="crt-panel summary-card pause-card">
+        <div class="summary-tag">// PAUZA //</div>
+        <h1 class="summary-title">MENU WYPRAWY</h1>
+        <p class="summary-subtitle">
+          Możesz wrócić na szlak lub rozpocząć wyprawę od nowa i zmienić tryb jazdy.
+        </p>
+
+        <div class="modal-actions">
+          <button id="btn-pause-resume" class="crt-button" type="button">
+            &gt; WZNÓW
+          </button>
+          <button id="btn-pause-restart" class="crt-button crt-button-secondary" type="button">
+            &gt; ZACZNIJ OD NOWA
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Ekran podsumowania (ukończenie trasy lub pożar auta po wypadku / upadku w przepaść) -->
     <div id="summary-overlay" class="summary-overlay is-hidden" role="dialog" aria-modal="true">
       <div id="summary-card" class="crt-panel summary-card">
@@ -229,10 +274,14 @@
             <span class="summary-stat-label">MAKS. PRĘDKOŚĆ</span>
             <span id="summary-max-speed" class="summary-stat-value">0 KM/H</span>
           </div>
+          <div id="summary-cargo-stat" class="summary-stat summary-stat-wide is-hidden">
+            <span class="summary-stat-label">DOWIEZIONY TOWAR</span>
+            <span id="summary-cargo" class="summary-stat-value">3 / 3</span>
+          </div>
         </div>
 
         <button id="btn-replay" class="crt-button" type="button">
-          &gt; ZAGRAJ PONOWNIE
+          &gt; ZACZNIJ OD NOWA
         </button>
       </div>
     </div>

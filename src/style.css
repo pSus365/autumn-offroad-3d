@@ -96,6 +96,19 @@ canvas {
   color: var(--crt-green-bright);
 }
 
+.hud-cargo-row {
+  padding-top: 7px;
+}
+
+.hud-cargo-row.is-hidden {
+  display: none;
+}
+
+.hud-cargo-row.is-damaged .hud-value {
+  color: #ffc55c;
+  text-shadow: 0 0 8px rgba(255, 175, 50, 0.85);
+}
+
 .hud-compass-row {
   display: flex;
   align-items: center;
@@ -190,6 +203,7 @@ canvas {
   align-items: center;
   gap: 8px;
   padding: 10px 14px;
+  font-family: var(--crt-font);
   cursor: pointer;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -781,6 +795,45 @@ canvas {
 
 .crt-button:active {
   transform: translateY(1px);
+}
+
+.crt-button-secondary {
+  color: var(--crt-green);
+  border-color: var(--crt-border);
+  background: rgba(66, 255, 120, 0.05);
+  box-shadow: 0 0 8px rgba(66, 255, 120, 0.14);
+}
+
+.crt-button-secondary:hover {
+  background: rgba(66, 255, 120, 0.16);
+  border-color: var(--crt-green);
+}
+
+.modal-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.start-question {
+  font-size: 15px;
+  color: var(--crt-green);
+  margin-bottom: 24px;
+}
+
+.pause-card {
+  width: min(390px, 88vw);
+}
+
+.summary-stat-wide {
+  grid-column: 1 / -1;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(66, 255, 120, 0.2);
+}
+
+.summary-stat-wide.is-hidden {
+  display: none;
 }
 
 /* --- Wariant ekranu podsumowania przy pożarze / wypadku (ciepły bursztynowo-pomarańczowy CRT) --- */

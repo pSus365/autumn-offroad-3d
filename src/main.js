@@ -7,6 +7,7 @@ import { createRoadProps, sampleRoadAtDistance } from './road.js';
 import { createEnvironment } from './environment.js';
 import { createCheckpoints } from './checkpoints.js';
 import { createVehicle } from './vehicle.js';
+import { createTrailer } from './trailer.js';
 import { createEffects, LOFI_TRACKS } from './effects.js';
 
 // --- Scena, kamera i renderer ---
@@ -55,9 +56,11 @@ createEnvironment({
   sampleRoadAtDistance,
 });
 
-// --- Terenówka 4x4 ---
+// --- Terenówka 4x4 i opcjonalna przyczepka z towarem ---
 let pendingWreckSummaryTimer = -1;
 let pendingWreckReason = null;
+let trailer = null;
+let gamePhase = 'mode-select'; // 'mode-select' | 'playing' | 'paused' | 'ended'
 
 const vehicle = createVehicle({
   scene,
@@ -85,11 +88,21 @@ const vehicle = createVehicle({
         : '> POWRÓT DO TRYBU 4H STANDARD'
     );
   },
+  onResetUpright() {
+    if (trailer) {
+      trailer.recoverBehindVehicle();
+    }
+  },
 });
 
-// --- HUD (terminal CRT) i ekran podsumowania ---
+// Na starcie blokujemy sterowanie autem do czasu wyboru trybu (z przyczepą / solo)
+vehicle.setControlsEnabled(false);
+
+// --- HUD (terminal CRT), ekran startowy, menu pauzy i ekran podsumowania ---
 const hudElements = {
   checkpoints: document.getElementById('hud-checkpoints'),
+  cargoRow: document.getElementById('hud-cargo-row'),
+  cargo: document.getElementById('hud-cargo'),
   compassArrow: document.getElementById('hud-compass-arrow'),
   targetName: document.getElementById('hud-target-name'),
   distance: document.getElementById('hud-distance'),
@@ -102,6 +115,7 @@ const hudElements = {
   crawlerCm: document.getElementById('hud-crawler-cm'),
   crawlerFill: document.getElementById('hud-crawler-fill'),
   btnCrawler: document.getElementById('hud-btn-crawler'),
+  btnMenu: document.getElementById('hud-btn-menu'),
   lampMain: document.getElementById('hud-lamp-main'),
   lampLed: document.getElementById('hud-lamp-led'),
   audioBadge: document.getElementById('hud-audio-badge'),
@@ -119,6 +133,12 @@ const hudElements = {
   volAmbient: document.getElementById('vol-ambient'),
   volAmbientVal: document.getElementById('vol-ambient-val'),
   menuBtnMute: document.getElementById('menu-btn-mute'),
+  startOverlay: document.getElementById('start-overlay'),
+  btnModeTrailer: document.getElementById('btn-mode-trailer'),
+  btnModeSolo: document.getElementById('btn-mode-solo'),
+  pauseOverlay: document.getElementById('pause-overlay'),
+  btnPauseResume: document.getElementById('btn-pause-resume'),
+  btnPauseRestart: document.getElementById('btn-pause-restart'),
   summaryOverlay: document.getElementById('summary-overlay'),
   summaryTag: document.getElementById('summary-tag'),
   summaryTitle: document.getElementById('summary-title'),
@@ -127,6 +147,8 @@ const hudElements = {
   summaryCount: document.getElementById('summary-count'),
   summaryDistance: document.getElementById('summary-distance'),
   summaryMaxSpeed: document.getElementById('summary-max-speed'),
+  summaryCargoStat: document.getElementById('summary-cargo-stat'),
+  summaryCargo: document.getElementById('summary-cargo'),
   btnReplay: document.getElementById('btn-replay'),
 };
 
@@ -273,8 +295,132 @@ if (hudElements.btnCrawler) {
 
 syncRadioUi(effects.getTrackIndex(), effects.isMuted());
 
+function updateCargoHud(count, total) {
+  if (hudElements.cargo) {
+    hudElements.cargo.textContent = `${count} / ${total}`;
+  }
+  if (hudElements.cargoRow) {
+    hudElements.cargoRow.classList.toggle('is-damaged', count < total);
+  }
+}
+
+function removeTrailerIfPresent() {
+  if (trailer) {
+    trailer.dispose();
+    trailer = null;
+  }
+  if (hudElements.cargoRow) {
+    hudElements.cargoRow.classList.add('is-hidden');
+    hudElements.cargoRow.classList.remove('is-damaged');
+  }
+}
+
+function snapCameraBehindVehicle() {
+  cameraState.yawOffset = 0;
+  cameraState.pitch = DEFAULT_PITCH;
+  cameraState.distance = DEFAULT_DISTANCE;
+  computeChaseTargets(desiredCamPos, desiredLookAt);
+  camera.position.copy(desiredCamPos);
+  currentLookAt.copy(desiredLookAt);
+  camera.lookAt(currentLookAt);
+}
+
+function startExpedition(withTrailer) {
+  effects.initAudio();
+  removeTrailerIfPresent();
+
+  if (withTrailer) {
+    trailer = createTrailer({
+      scene,
+      world,
+      vehicle,
+      groundMaterial: materials.ground,
+      chassisMaterial: materials.object,
+      getTerrainHeight: terrain.getHeight,
+      onCargoChange(count, total) {
+        updateCargoHud(count, total);
+        if (count < total) {
+          showToast(`> UWAGA: SKRZYNIA WYPADŁA! TOWAR: ${count} / ${total}`);
+        }
+      },
+    });
+    if (hudElements.cargoRow) {
+      hudElements.cargoRow.classList.remove('is-hidden');
+    }
+    updateCargoHud(trailer.getCargoOnBoardCount(), trailer.totalCargoCount);
+    showToast('> PRZYCZEPA PODPIĘTA · TOWAR: 3 / 3');
+  }
+
+  gamePhase = 'playing';
+  if (hudElements.startOverlay) {
+    hudElements.startOverlay.classList.add('is-hidden');
+  }
+  vehicle.setControlsEnabled(true);
+}
+
+function openPauseMenu() {
+  if (gamePhase !== 'playing') return;
+  gamePhase = 'paused';
+  vehicle.setControlsEnabled(false);
+  if (hudElements.pauseOverlay) {
+    hudElements.pauseOverlay.classList.remove('is-hidden');
+  }
+}
+
+function resumeFromPause() {
+  if (gamePhase !== 'paused') return;
+  gamePhase = 'playing';
+  if (hudElements.pauseOverlay) {
+    hudElements.pauseOverlay.classList.add('is-hidden');
+  }
+  if (!vehicle.isWrecked()) {
+    vehicle.setControlsEnabled(true);
+  }
+}
+
+function restartToModeSelect() {
+  runTimeSeconds = 0;
+  distanceDrivenMeters = 0;
+  maxSpeedKmh = 0;
+  toastTimer = 0;
+  pendingWreckSummaryTimer = -1;
+  pendingWreckReason = null;
+  compassInitialized = false;
+
+  if (hudElements.toast) hudElements.toast.classList.remove('is-visible');
+  if (hudElements.pauseOverlay) {
+    hudElements.pauseOverlay.classList.add('is-hidden');
+  }
+  if (hudElements.summaryOverlay) {
+    hudElements.summaryOverlay.classList.add('is-hidden');
+    hudElements.summaryOverlay.classList.remove('is-wreck');
+  }
+
+  removeTrailerIfPresent();
+  vehicle.resetToStart();
+  vehicle.setControlsEnabled(false);
+  prevCarPosForDist.copy(vehicle.chassisMesh.position);
+  checkpoints.reset();
+
+  if (hudElements.checkpoints) {
+    hudElements.checkpoints.textContent = `0 / ${checkpoints.totalCount}`;
+  }
+  if (hudElements.timer) {
+    hudElements.timer.textContent = '00:00';
+  }
+
+  snapCameraBehindVehicle();
+
+  gamePhase = 'mode-select';
+  if (hudElements.startOverlay) {
+    hudElements.startOverlay.classList.remove('is-hidden');
+  }
+}
+
 function openSummary({ isWreck = false, reason = null }) {
   if (!hudElements.summaryOverlay) return;
+  gamePhase = 'ended';
+  vehicle.setControlsEnabled(false);
   hudElements.summaryOverlay.classList.toggle('is-wreck', isWreck);
 
   if (isWreck) {
@@ -293,9 +439,6 @@ function openSummary({ isWreck = false, reason = null }) {
           ? 'Terenówka spadła ze stromego zbocza i stanęła w płomieniach. Zacznij wyprawę od nowa.'
           : 'Zbyt mocne uderzenie zniszczyło silnik i wywołało pożar. Zacznij wyprawę od nowa.';
     }
-    if (hudElements.btnReplay) {
-      hudElements.btnReplay.textContent = '> ZACZNIJ OD NOWA';
-    }
   } else {
     if (hudElements.summaryTag) {
       hudElements.summaryTag.textContent = '// WYPRAWA ZAKOŃCZONA //';
@@ -307,11 +450,11 @@ function openSummary({ isWreck = false, reason = null }) {
       hudElements.summarySubtitle.textContent =
         'Wszystkie górskie kapliczki zostały odnalezione w wieczornej mgle.';
     }
-    if (hudElements.btnReplay) {
-      hudElements.btnReplay.textContent = '> ZAGRAJ PONOWNIE';
-    }
   }
 
+  if (hudElements.btnReplay) {
+    hudElements.btnReplay.textContent = '> ZACZNIJ OD NOWA';
+  }
   if (hudElements.summaryTime) {
     hudElements.summaryTime.textContent = formatTime(runTimeSeconds, true);
   }
@@ -323,6 +466,14 @@ function openSummary({ isWreck = false, reason = null }) {
   }
   if (hudElements.summaryMaxSpeed) {
     hudElements.summaryMaxSpeed.textContent = `${maxSpeedKmh} KM/H`;
+  }
+  if (hudElements.summaryCargoStat && hudElements.summaryCargo) {
+    if (trailer) {
+      hudElements.summaryCargoStat.classList.remove('is-hidden');
+      hudElements.summaryCargo.textContent = `${trailer.getCargoOnBoardCount()} / ${trailer.totalCargoCount}`;
+    } else {
+      hudElements.summaryCargoStat.classList.add('is-hidden');
+    }
   }
 
   hudElements.summaryOverlay.classList.remove('is-hidden');
@@ -348,39 +499,53 @@ if (hudElements.checkpoints) {
   hudElements.checkpoints.textContent = `0 / ${checkpoints.totalCount}`;
 }
 
-if (hudElements.btnReplay) {
-  hudElements.btnReplay.addEventListener('click', () => {
-    runTimeSeconds = 0;
-    distanceDrivenMeters = 0;
-    maxSpeedKmh = 0;
-    toastTimer = 0;
-    pendingWreckSummaryTimer = -1;
-    pendingWreckReason = null;
-    compassInitialized = false;
-    if (hudElements.toast) hudElements.toast.classList.remove('is-visible');
-    if (hudElements.summaryOverlay) {
-      hudElements.summaryOverlay.classList.add('is-hidden');
-      hudElements.summaryOverlay.classList.remove('is-wreck');
-    }
-    vehicle.resetToStart();
-    prevCarPosForDist.copy(vehicle.chassisMesh.position);
-    checkpoints.reset();
-    if (hudElements.checkpoints) {
-      hudElements.checkpoints.textContent = `0 / ${checkpoints.totalCount}`;
-    }
-    // Ustaw kamerę od razu za autem na starcie
-    cameraState.yawOffset = 0;
-    cameraState.pitch = DEFAULT_PITCH;
-    cameraState.distance = DEFAULT_DISTANCE;
-    computeChaseTargets(desiredCamPos, desiredLookAt);
-    camera.position.copy(desiredCamPos);
-    currentLookAt.copy(desiredLookAt);
-    camera.lookAt(currentLookAt);
+// Przyciski ekranu wyboru trybu ("Tak / Nie")
+if (hudElements.btnModeTrailer) {
+  hudElements.btnModeTrailer.addEventListener('click', () => {
+    startExpedition(true);
+  });
+}
+if (hudElements.btnModeSolo) {
+  hudElements.btnModeSolo.addEventListener('click', () => {
+    startExpedition(false);
   });
 }
 
+// Menu pauzy (przycisk MENU w HUD oraz klawisz ESC)
+if (hudElements.btnMenu) {
+  hudElements.btnMenu.addEventListener('click', () => {
+    if (gamePhase === 'playing') {
+      openPauseMenu();
+    } else if (gamePhase === 'paused') {
+      resumeFromPause();
+    }
+  });
+}
+if (hudElements.btnPauseResume) {
+  hudElements.btnPauseResume.addEventListener('click', resumeFromPause);
+}
+if (hudElements.btnPauseRestart) {
+  hudElements.btnPauseRestart.addEventListener('click', restartToModeSelect);
+}
+if (hudElements.btnReplay) {
+  hudElements.btnReplay.addEventListener('click', restartToModeSelect);
+}
+
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'Escape' && !event.repeat) {
+    if (gamePhase === 'playing') {
+      openPauseMenu();
+    } else if (gamePhase === 'paused') {
+      resumeFromPause();
+    }
+  }
+});
+
 function updateHud(delta) {
-  const isRunActive = !checkpoints.isCompleted() && !vehicle.isWrecked();
+  const isRunActive =
+    gamePhase === 'playing' &&
+    !checkpoints.isCompleted() &&
+    !vehicle.isWrecked();
   if (isRunActive) {
     runTimeSeconds += delta;
 
@@ -394,7 +559,7 @@ function updateHud(delta) {
   }
 
   // Opóźnione pokazanie ekranu podsumowania po zapaleniu się auta
-  if (pendingWreckSummaryTimer > 0) {
+  if (pendingWreckSummaryTimer > 0 && gamePhase === 'playing') {
     pendingWreckSummaryTimer -= delta;
     if (pendingWreckSummaryTimer <= 0) {
       pendingWreckSummaryTimer = -1;
@@ -685,9 +850,17 @@ function animate() {
 
   const delta = Math.min(clock.getDelta(), 0.05);
 
-  vehicle.updateControls(delta);
-  world.step(FIXED_TIME_STEP, delta, 6);
-  vehicle.syncVisuals(delta);
+  if (gamePhase !== 'paused') {
+    vehicle.updateControls(delta);
+    if (trailer) {
+      trailer.updateControls();
+    }
+    world.step(FIXED_TIME_STEP, delta, 6);
+    vehicle.syncVisuals(delta);
+    if (trailer) {
+      trailer.syncVisuals(delta);
+    }
+  }
 
   // Płynne podążanie kamery + obsługa obrotu myszą (lerp niezależny od FPS)
   updateCameraOrbit(delta);

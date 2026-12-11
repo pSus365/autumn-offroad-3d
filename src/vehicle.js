@@ -672,6 +672,48 @@ function buildChassisMesh() {
     lightbarSpots.push({ light: sideSpot, maxIntensity: 105 });
   }
 
+  // Mała tylna lampka robocza LED na tyle bagażnika — delikatnie doświetla towar na przyczepce
+  const rearBarZ = rackCenterZ + rackLength / 2 + 0.02;
+  const rearBarY = rackY + 0.12;
+
+  const rearLedHousing = new THREE.Mesh(
+    new THREE.BoxGeometry(0.38, 0.09, 0.1),
+    trimMat
+  );
+  rearLedHousing.position.set(0, rearBarY, rearBarZ);
+  rearLedHousing.rotation.x = 0.25;
+  lightbarGroup.add(rearLedHousing);
+
+  const rearLedBracket = new THREE.Mesh(
+    new THREE.BoxGeometry(0.08, 0.08, 0.06),
+    trimMat
+  );
+  rearLedBracket.position.set(0, rearBarY - 0.06, rearBarZ - 0.02);
+  lightbarGroup.add(rearLedBracket);
+
+  const rearLedLens = new THREE.Mesh(
+    new THREE.BoxGeometry(0.32, 0.055, 0.025),
+    lightbarLensMat
+  );
+  rearLedLens.position.set(0, rearBarY - 0.012, rearBarZ + 0.048);
+  rearLedLens.rotation.x = 0.25;
+  lightbarGroup.add(rearLedLens);
+
+  const rearCargoSpot = new THREE.SpotLight(
+    0xffd794,
+    0,
+    18,
+    Math.PI / 2.9,
+    0.88,
+    1.45
+  );
+  rearCargoSpot.position.set(0, rearBarY - 0.02, rearBarZ + 0.1);
+  rearCargoSpot.target.position.set(0, -0.35, 5.2);
+  rearCargoSpot.castShadow = false;
+  lightbarGroup.add(rearCargoSpot);
+  lightbarGroup.add(rearCargoSpot.target);
+  lightbarSpots.push({ light: rearCargoSpot, maxIntensity: 48 });
+
   group.add(lightbarGroup);
 
   // 7. Przedni grill, okrągłe reflektory i kierunkowskazy
@@ -735,13 +777,28 @@ function buildChassisMesh() {
   bullbarTop.position.set(0, 0.48, -2.08);
   group.add(bullbarTop);
 
-  // 9. Tylny zderzak, światła stopu i koło zapasowe
+  // 9. Tylny zderzak, hak holowniczy, światła stopu i koło zapasowe
   const rearBumper = new THREE.Mesh(
     new THREE.BoxGeometry(1.9, 0.2, 0.22),
     trimMat
   );
   rearBumper.position.set(0, 0.04, 2.08);
   group.add(rearBumper);
+
+  // Hak holowniczy z kulą z tyłu zderzaka (zgodny z punktem sprzęgu przyczepki)
+  const hitchNeck = new THREE.Mesh(
+    new THREE.BoxGeometry(0.1, 0.08, 0.26),
+    trimMat
+  );
+  hitchNeck.position.set(0, -0.02, 2.26);
+  group.add(hitchNeck);
+
+  const hitchBall = new THREE.Mesh(
+    new THREE.SphereGeometry(0.065, 10, 8),
+    trimMat
+  );
+  hitchBall.position.set(0, 0.04, 2.38);
+  group.add(hitchBall);
 
   const taillightGeo = new THREE.BoxGeometry(0.14, 0.2, 0.07);
   for (const tx of [-0.72, 0.72]) {
@@ -859,6 +916,7 @@ export function createVehicle({
   spawnPosition = { x: 0, z: 0 },
   onWreck = null,
   onCrawlerModeChange = null,
+  onResetUpright = null,
 }) {
   const startY = getTerrainHeight(spawnPosition.x, spawnPosition.z) + 1.25;
 
@@ -1088,6 +1146,19 @@ export function createVehicle({
 
   let currentSteer = 0;
   let currentThrottle = 0;
+  let controlsEnabled = true;
+
+  function setControlsEnabled(enabled) {
+    controlsEnabled = Boolean(enabled);
+    if (!controlsEnabled) {
+      input.forward = false;
+      input.backward = false;
+      input.left = false;
+      input.right = false;
+      input.handbrake = false;
+      currentThrottle = 0;
+    }
+  }
 
   function resetUpright() {
     if (isWrecked) return;
@@ -1108,6 +1179,7 @@ export function createVehicle({
     safeGraceTimer = 1.0;
     wasAirborne = false;
     chassisBody.wakeUp();
+    if (onResetUpright) onResetUpright();
   }
 
   function resetToStart() {
@@ -1163,6 +1235,13 @@ export function createVehicle({
   }
 
   function handleKey(event, isDown) {
+    if (!controlsEnabled) {
+      if (isDown && event.code === 'Space') {
+        event.preventDefault();
+      }
+      return;
+    }
+
     switch (event.code) {
       case 'KeyW':
       case 'ArrowUp':
@@ -1276,6 +1355,15 @@ export function createVehicle({
       }
       applySuspensionLift(liftProgress);
       chassisBody.wakeUp();
+    }
+
+    // Gdy sterowanie jest zablokowane (ekran wyboru trybu / menu pauzy), utrzymaj auto nieruchomo
+    if (!controlsEnabled) {
+      for (let i = 0; i < 4; i++) {
+        vehicle.applyEngineForce(0, i);
+        vehicle.setBrake(35, i);
+      }
+      return;
     }
 
     // Po zapaleniu się auta silnik gaśnie i auto łagodnie wyhamowuje
@@ -1525,6 +1613,8 @@ export function createVehicle({
     setCrawlerMode,
     getCrawlerMode: () => crawlerMode,
     getLiftProgress: () => liftProgress,
+    setControlsEnabled,
+    isControlsEnabled: () => controlsEnabled,
     dispose() {
       world.removeEventListener('preStep', onPreStepBumpStop);
       chassisBody.removeEventListener('collide', onChassisCrashCheck);

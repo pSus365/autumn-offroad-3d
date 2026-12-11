@@ -8,7 +8,8 @@ Zero external 3D models, zero texture files, zero audio assets — the entire wo
 
 ## Key Features
 
-- **4x4 Off-Road Vehicle Physics (`CANNON.RaycastVehicle`)** — Low-poly classic Land Rover Defender-inspired 4x4 with soft long-travel suspension, progressive hydraulic bump-stops, free-spinning coasting wheels, and working dual halogen `SpotLight` headlights + roof-rack LED flood lightbar + emissive brake lights.
+- **4x4 Off-Road Vehicle Physics (`CANNON.RaycastVehicle`)** — Low-poly classic Land Rover Defender-inspired 4x4 with soft long-travel suspension, progressive hydraulic bump-stops, free-spinning coasting wheels, working dual halogen `SpotLight` headlights + roof-rack LED flood lightbar (with rear cargo work light) + emissive brake lights.
+- **Single-Axle Cargo Trailer Mode (`src/trailer.js`)** — Optional off-road trailer chosen at expedition start (`With Trailer` / `Solo`) powered by a second `CANNON.RaycastVehicle`, hitched via `CANNON.ConeTwistConstraint` (anti-jackknife limit) with thick floor/wall colliders, 3 physical low-jitter wooden crates, and live HUD cargo tracking (`TOWAR: X / 3`).
 - **4x4 LOW + Pneumatic Air-Lift Mode (`G`)** — Low-range crawler transfer case with smoothly animated air suspension (`+28 cm` ground clearance, expanded travel, higher tire grip, and high low-end torque capped at `15 km/h`) for climbing over thick fallen timber and steep mountain shelves.
 - **500×500 m Procedural Mountain Wilderness & 1.47 km Trail** — High-density `300×300` (`180,000` triangles) terrain carved with a continuous 1,470 m mountain expedition road featuring muddy gullies, alternating articulation moguls, broken timber bridges, boulder labyrinths, cliffside landslides, off-camber alpine ridges, and a summit lookout.
 - **Dense Instanced Autumn Forest** — `1,280` procedural low-poly pines and autumn deciduous trees (with cylindrical physics trunk colliders) plus boulders, stumps, and forest floor logs rendered in just **7 `THREE.InstancedMesh` draw calls**.
@@ -62,9 +63,10 @@ Static physics bodies carry lightweight `userData.surface` tags (`wood`, `rock`,
 | `Space` | Handbrake |
 | `G` (or HUD button) | Toggle **4x4 LOW + Air-Lift** crawler mode (`+28 cm`, max `15 km/h`) |
 | `L` | Toggle front halogen headlights |
-| `K` | Toggle roof-rack LED flood lightbar |
-| `R` | Recover / flip vehicle upright in place |
+| `K` | Toggle roof-rack LED flood lightbar & rear cargo work light |
+| `R` | Recover / flip vehicle (and hitched trailer) upright in place |
 | `M` | Mute / unmute all audio |
+| `ESC` (or `MENU`) | Open pause menu (`Resume` / `Restart` to mode selection) |
 | `Mouse Drag` (LMB / RMB) | Orbit hybrid chase camera around vehicle |
 | `Scroll Wheel` | Zoom camera in / out |
 | `Double Click` | Re-center camera behind vehicle |
@@ -84,6 +86,7 @@ Static physics bodies carry lightweight `userData.surface` tags (`wood`, `rock`,
     ├── road.js         # 1.47 km carved mountain spline, spatial lookup & 180 physical trail obstacles
     ├── environment.js  # 1,280 instanced autumn trees, chunked trunk colliders & forest clutter
     ├── vehicle.js      # Defender 4x4 RaycastVehicle, 4L air-lift, lights & crash/cliff fire system
+    ├── trailer.js      # Single-axle RaycastVehicle cargo trailer, ConeTwist hitch & 3 physics crates
     ├── atmosphere.js   # GLSL twilight sky dome, FogExp2, golden-hour sun shadows & falling leaves
     ├── checkpoints.js  # 10 candlelit woodland shrines with crossfaded lights & campfire embers
     ├── effects.js      # Web Audio engine, 4-track Lo-Fi synth, vehicle foley, wildlife & wheel dust

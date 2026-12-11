@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Offroad 3D — Górska Wyprawa</title>
+  </head>
+  <body>
+    <!-- Minimalistyczny HUD w stylu zielonego terminala CRT / Fallout Pip-Boy -->
+    <div id="hud" class="hud" aria-live="polite">
+      <!-- Lewy górny róg: licznik checkpointów + kompas -->
+      <section class="crt-panel hud-top-left">
+        <div class="hud-header-row">
+          <span class="hud-label">CHECKPOINTY:</span>
+          <span id="hud-checkpoints" class="hud-value">0 / 10</span>
+        </div>
+
+        <div class="hud-compass-row">
+          <div class="compass-dial" aria-label="Kierunek do kolejnego checkpointu">
+            <svg
+              id="hud-compass-arrow"
+              class="compass-arrow"
+              viewBox="0 0 32 32"
+              width="26"
+              height="26"
+            >
+              <polygon points="16,3 25,26 16,20 7,26" />
+            </svg>
+          </div>
+          <div class="compass-meta">
+            <div id="hud-target-name" class="hud-target-name">LEŚNY SZLAK</div>
+            <div class="hud-sub-row">
+              <span id="hud-distance">0 M</span>
+              <span class="hud-sep">|</span>
+              <span id="hud-timer">00:00</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="hud-toast" class="hud-toast"></div>
+      </section>
+
+      <!-- Prawy górny róg: prostokąt MENU (głośność dźwięków gry) + ikonka radia Lo-Fi -->
+      <div class="top-right-dock">
+        <aside class="menu-widget" id="menu-widget" aria-label="Menu dźwięków gry">
+          <div class="crt-panel menu-pill" tabindex="0">
+            <svg
+              class="menu-icon"
+              viewBox="0 0 20 18"
+              width="17"
+              height="15"
+              aria-hidden="true"
+            >
+              <line x1="2" y1="3" x2="18" y2="3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <line x1="2" y1="9" x2="18" y2="9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <line x1="2" y1="15" x2="18" y2="15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+            <span class="menu-pill-text">MENU</span>
+          </div>
+
+          <div class="menu-dropdown-wrap">
+            <div class="crt-panel menu-dropdown">
+              <div class="radio-menu-header">// DŹWIĘKI GRY //</div>
+
+              <div class="audio-slider-group">
+                <div class="audio-slider-label">
+                  <label for="vol-master">GŁOŚNOŚĆ OGÓLNA</label>
+                  <span id="vol-master-val">85%</span>
+                </div>
+                <input id="vol-master" type="range" min="0" max="100" value="85" />
+              </div>
+
+              <div class="audio-slider-group">
+                <div class="audio-slider-label">
+                  <label for="vol-engine">SILNIK</label>
+                  <span id="vol-engine-val">100%</span>
+                </div>
+                <input id="vol-engine" type="range" min="0" max="100" value="100" />
+              </div>
+
+              <div class="audio-slider-group">
+                <div class="audio-slider-label">
+                  <label for="vol-foley">ZAWIESZENIE I OPONY</label>
+                  <span id="vol-foley-val">100%</span>
+                </div>
+                <input id="vol-foley" type="range" min="0" max="100" value="100" />
+              </div>
+
+              <div class="audio-slider-group">
+                <div class="audio-slider-label">
+                  <label for="vol-ambient">LAS I NATURA</label>
+                  <span id="vol-ambient-val">100%</span>
+                </div>
+                <input id="vol-ambient" type="range" min="0" max="100" value="100" />
+              </div>
+
+              <button
+                id="menu-btn-mute"
+                class="radio-track-btn menu-mute-btn"
+                type="button"
+              >
+                <span>[M] WYCISZ WSZYSTKO</span>
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        <aside class="radio-widget" id="radio-widget" aria-label="Radio Lo-Fi">
+          <div class="crt-panel radio-pill">
+            <svg
+              class="radio-icon"
+              viewBox="0 0 28 24"
+              width="22"
+              height="19"
+              aria-hidden="true"
+            >
+              <line x1="6" y1="7" x2="20" y2="2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              <rect x="2" y="7" width="24" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+              <circle cx="9.5" cy="14.5" r="3.6" fill="none" stroke="currentColor" stroke-width="1.4" />
+              <line x1="16" y1="11.5" x2="23" y2="11.5" stroke="currentColor" stroke-width="1.4" />
+              <line x1="16" y1="14.5" x2="23" y2="14.5" stroke="currentColor" stroke-width="1.4" />
+              <line x1="16" y1="17.5" x2="23" y2="17.5" stroke="currentColor" stroke-width="1.4" />
+            </svg>
+            <div class="radio-pill-info">
+              <span class="radio-pill-label">LO-FI RADIO</span>
+              <span id="radio-current-title" class="radio-pill-track">AUTUMN DRIFT</span>
+            </div>
+            <div id="radio-eq" class="radio-eq is-playing" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+          </div>
+
+          <div class="radio-menu-wrap">
+            <div class="crt-panel radio-menu">
+              <div class="radio-menu-header">// WYBIERZ KASETĘ LO-FI //</div>
+              <div id="radio-track-list" class="radio-track-list"></div>
+              <button
+                id="radio-btn-off"
+                class="radio-track-btn radio-off-btn"
+                type="button"
+              >
+                <span>× WYŁĄCZ RADIO</span>
+              </button>
+              <div class="radio-volume-row">
+                <label for="radio-volume">GŁOŚNOŚĆ</label>
+                <input
+                  id="radio-volume"
+                  type="range"
+                  min="0"
+                  max="100"
+                  value="55"
+                />
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Lewy dolny róg: dyskretna legenda sterowania -->
+      <section class="crt-panel hud-bottom-left">
+        <div class="legend-grid">
+          <span><b>WASD</b> JAZDA</span>
+          <span><b>SPACJA</b> RĘCZNY</span>
+          <span><b>G</b> 4x4 LIFT</span>
+          <span><b>L</b> ŚWIATŁA</span>
+          <span><b>K</b> PASEK LED</span>
+          <span><b>R</b> RESET</span>
+          <span><b>M</b> WYCISZ</span>
+          <span><b>MYSZ</b> KAMERA</span>
+        </div>
+      </section>
+
+      <!-- Prawy dolny róg: prędkość, tryb 4x4 LOW + LIFT oraz stan świateł/audio -->
+      <section id="hud-speed-panel" class="crt-panel hud-bottom-right">
+        <div id="hud-crawler-banner" class="crawler-banner">
+          <div class="crawler-title-row">
+            <span class="crawler-dot" aria-hidden="true"></span>
+            <span id="hud-crawler-label">4H STANDARD</span>
+            <span id="hud-crawler-cm" class="crawler-cm">+0 CM</span>
+          </div>
+          <div class="crawler-lift-track" aria-hidden="true">
+            <div id="hud-crawler-fill" class="crawler-lift-fill"></div>
+          </div>
+          <div id="hud-crawler-hint" class="crawler-hint">
+            REDUKTOR · MAX 15 KM/H
+          </div>
+        </div>
+
+        <div class="speed-row">
+          <span id="hud-speed" class="speed-number">00</span>
+          <span class="speed-unit">KM/H</span>
+        </div>
+        <div id="hud-speed-bars" class="speed-bars" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <div class="lamp-row">
+          <button id="hud-btn-crawler" class="lamp-badge lamp-btn" type="button">[G] 4L LIFT</button>
+          <span id="hud-lamp-main" class="lamp-badge is-on">[L] ŚWIATŁA</span>
+          <span id="hud-lamp-led" class="lamp-badge">[K] LED</span>
+          <span id="hud-audio-badge" class="lamp-badge is-on">[M] AUDIO</span>
+        </div>
+      </section>
+    </div>
+
+    <!-- Ekran podsumowania (ukończenie trasy lub pożar auta po wypadku / upadku w przepaść) -->
+    <div id="summary-overlay" class="summary-overlay is-hidden" role="dialog" aria-modal="true">
+      <div id="summary-card" class="crt-panel summary-card">
+        <div id="summary-tag" class="summary-tag">// WYPRAWA ZAKOŃCZONA //</div>
+        <h1 id="summary-title" class="summary-title">SZCZYT OSIĄGNIĘTY</h1>
+        <p id="summary-subtitle" class="summary-subtitle">
+          Wszystkie górskie kapliczki zostały odnalezione w wieczornej mgle.
+        </p>
+
+        <div class="summary-stats">
+          <div class="summary-stat">
+            <span class="summary-stat-label">CZAS JAZDY</span>
+            <span id="summary-time" class="summary-stat-value">00:00.0</span>
+          </div>
+          <div class="summary-stat">
+            <span class="summary-stat-label">CHECKPOINTY</span>
+            <span id="summary-count" class="summary-stat-value">10 / 10</span>
+          </div>
+          <div class="summary-stat">
+            <span class="summary-stat-label">DYSTANS</span>
+            <span id="summary-distance" class="summary-stat-value">0 M</span>
+          </div>
+          <div class="summary-stat">
+            <span class="summary-stat-label">MAKS. PRĘDKOŚĆ</span>
+            <span id="summary-max-speed" class="summary-stat-value">0 KM/H</span>
+          </div>
+        </div>
+
+        <button id="btn-replay" class="crt-button" type="button">
+          &gt; ZAGRAJ PONOWNIE
+        </button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

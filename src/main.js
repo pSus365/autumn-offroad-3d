@@ -1,0 +1,713 @@
+import './style.css';
+import * as THREE from 'three';
+import { createPhysicsWorld } from './physics.js';
+import { createAtmosphere } from './atmosphere.js';
+import { createTerrain } from './terrain.js';
+import { createRoadProps, sampleRoadAtDistance } from './road.js';
+import { createEnvironment } from './environment.js';
+import { createCheckpoints } from './checkpoints.js';
+import { createVehicle } from './vehicle.js';
+import { createEffects, LOFI_TRACKS } from './effects.js';
+
+// --- Scena, kamera i renderer ---
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(
+  60,
+  window.innerWidth / window.innerHeight,
+  0.1,
+  1200
+);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.02;
+document.body.appendChild(renderer.domElement);
+
+// --- Jesienno-wieczorna atmosfera (gradientowe niebo, FogExp2, zachodzące słońce, opadające liście) ---
+const atmosphere = createAtmosphere(scene);
+
+// --- Świat fizyczny i teren ---
+const { world, materials } = createPhysicsWorld();
+
+const terrain = createTerrain(materials.ground);
+scene.add(terrain.mesh);
+world.addBody(terrain.body);
+
+// --- Elementy i przeszkody na górskiej drodze (słupki, bale, głazy, barierki, kopiec na szczycie) ---
+createRoadProps({
+  scene,
+  world,
+  groundMaterial: materials.ground,
+  getTerrainHeight: terrain.getHeight,
+});
+
+// --- Jesienny las low-poly (InstancedMesh + kolidery pni) i głazy terenowe ---
+createEnvironment({
+  scene,
+  world,
+  groundMaterial: materials.ground,
+  getTerrainHeight: terrain.getHeight,
+  sampleRoadAtDistance,
+});
+
+// --- Terenówka 4x4 ---
+let pendingWreckSummaryTimer = -1;
+let pendingWreckReason = null;
+
+const vehicle = createVehicle({
+  scene,
+  world,
+  material: materials.object,
+  getTerrainHeight: terrain.getHeight,
+  spawnPosition: { x: 0, z: 0 },
+  onWreck(reason) {
+    if (checkpoints.isCompleted()) return;
+    effects.playCrashIgnition();
+    pendingWreckReason = reason;
+    // Krótkie 1.8 s opóźnienie, żeby zobaczyć jak auto zajmuje się ogniem i rozświetla las
+    pendingWreckSummaryTimer = 1.8;
+    showToast(
+      reason === 'fall'
+        ? '> UPADEK W PRZEPAŚĆ — POŻAR!'
+        : '> KRYTYCZNE UDERZENIE — POŻAR SILNIKA!'
+    );
+  },
+  onCrawlerModeChange(enabled) {
+    effects.playAirLift(enabled);
+    showToast(
+      enabled
+        ? '> TRYB 4x4 LOW + LIFT (+28 CM, MAX 15 KM/H)'
+        : '> POWRÓT DO TRYBU 4H STANDARD'
+    );
+  },
+});
+
+// --- HUD (terminal CRT) i ekran podsumowania ---
+const hudElements = {
+  checkpoints: document.getElementById('hud-checkpoints'),
+  compassArrow: document.getElementById('hud-compass-arrow'),
+  targetName: document.getElementById('hud-target-name'),
+  distance: document.getElementById('hud-distance'),
+  timer: document.getElementById('hud-timer'),
+  toast: document.getElementById('hud-toast'),
+  speed: document.getElementById('hud-speed'),
+  speedBars: Array.from(document.querySelectorAll('#hud-speed-bars span')),
+  speedPanel: document.getElementById('hud-speed-panel'),
+  crawlerLabel: document.getElementById('hud-crawler-label'),
+  crawlerCm: document.getElementById('hud-crawler-cm'),
+  crawlerFill: document.getElementById('hud-crawler-fill'),
+  btnCrawler: document.getElementById('hud-btn-crawler'),
+  lampMain: document.getElementById('hud-lamp-main'),
+  lampLed: document.getElementById('hud-lamp-led'),
+  audioBadge: document.getElementById('hud-audio-badge'),
+  radioTitle: document.getElementById('radio-current-title'),
+  radioEq: document.getElementById('radio-eq'),
+  radioTrackList: document.getElementById('radio-track-list'),
+  radioBtnOff: document.getElementById('radio-btn-off'),
+  radioVolume: document.getElementById('radio-volume'),
+  volMaster: document.getElementById('vol-master'),
+  volMasterVal: document.getElementById('vol-master-val'),
+  volEngine: document.getElementById('vol-engine'),
+  volEngineVal: document.getElementById('vol-engine-val'),
+  volFoley: document.getElementById('vol-foley'),
+  volFoleyVal: document.getElementById('vol-foley-val'),
+  volAmbient: document.getElementById('vol-ambient'),
+  volAmbientVal: document.getElementById('vol-ambient-val'),
+  menuBtnMute: document.getElementById('menu-btn-mute'),
+  summaryOverlay: document.getElementById('summary-overlay'),
+  summaryTag: document.getElementById('summary-tag'),
+  summaryTitle: document.getElementById('summary-title'),
+  summarySubtitle: document.getElementById('summary-subtitle'),
+  summaryTime: document.getElementById('summary-time'),
+  summaryCount: document.getElementById('summary-count'),
+  summaryDistance: document.getElementById('summary-distance'),
+  summaryMaxSpeed: document.getElementById('summary-max-speed'),
+  btnReplay: document.getElementById('btn-replay'),
+};
+
+let runTimeSeconds = 0;
+let distanceDrivenMeters = 0;
+let maxSpeedKmh = 0;
+let toastTimer = 0;
+let smoothCompassDeg = 0;
+let compassInitialized = false;
+const prevCarPosForDist = vehicle.chassisMesh.position.clone();
+
+function formatTime(seconds, withTenths = false) {
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  const base = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  if (!withTenths) return base;
+  const tenths = Math.floor((seconds % 1) * 10);
+  return `${base}.${tenths}`;
+}
+
+function showToast(text) {
+  if (!hudElements.toast) return;
+  hudElements.toast.textContent = text;
+  hudElements.toast.classList.add('is-visible');
+  toastTimer = 2.6;
+}
+
+// --- Efekty immersji: silnik Web Audio, radio Lo-Fi, dźwięki natury i kurz/liście spod kół ---
+const radioTrackButtons = [];
+
+function syncRadioUi(activeIndex, isMuted) {
+  const isPlaying = activeIndex >= 0 && !isMuted;
+  if (hudElements.radioTitle) {
+    hudElements.radioTitle.textContent =
+      activeIndex >= 0
+        ? LOFI_TRACKS[activeIndex].title.replace(/^\d+\s*\/\/\s*/, '')
+        : 'WYŁĄCZONE';
+  }
+  if (hudElements.radioEq) {
+    hudElements.radioEq.classList.toggle('is-playing', isPlaying);
+  }
+  for (let i = 0; i < radioTrackButtons.length; i++) {
+    radioTrackButtons[i].classList.toggle('is-active', i === activeIndex);
+  }
+  if (hudElements.radioBtnOff) {
+    hudElements.radioBtnOff.classList.toggle('is-active', activeIndex < 0);
+  }
+  if (hudElements.audioBadge) {
+    hudElements.audioBadge.classList.toggle('is-on', !isMuted);
+    hudElements.audioBadge.textContent = isMuted ? '[M] CISZA' : '[M] AUDIO';
+  }
+  if (hudElements.menuBtnMute) {
+    hudElements.menuBtnMute.classList.toggle('is-active', isMuted);
+    hudElements.menuBtnMute.innerHTML = isMuted
+      ? '<span>[M] WŁĄCZ DŹWIĘK</span>'
+      : '<span>[M] WYCISZ WSZYSTKO</span>';
+  }
+}
+
+const effects = createEffects({
+  scene,
+  vehicle,
+  onMuteChange(muted) {
+    syncRadioUi(effects.getTrackIndex(), muted);
+  },
+  onTrackChange(_track, index) {
+    syncRadioUi(index, effects.isMuted());
+  },
+});
+
+if (hudElements.radioTrackList) {
+  LOFI_TRACKS.forEach((track, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'radio-track-btn';
+    btn.innerHTML = `<span>${track.title}</span><span class="radio-track-sub">${track.subtitle}</span>`;
+    btn.addEventListener('click', () => {
+      effects.setTrack(idx);
+    });
+    hudElements.radioTrackList.appendChild(btn);
+    radioTrackButtons.push(btn);
+  });
+}
+
+if (hudElements.radioBtnOff) {
+  hudElements.radioBtnOff.addEventListener('click', () => {
+    effects.setTrack(-1);
+  });
+}
+
+if (hudElements.radioVolume) {
+  hudElements.radioVolume.addEventListener('input', (e) => {
+    effects.initAudio();
+    effects.setRadioVolume(Number(e.target.value) / 100);
+  });
+}
+
+function bindAudioSlider(inputEl, labelEl, setter) {
+  if (!inputEl) return;
+  inputEl.addEventListener('input', (e) => {
+    effects.initAudio();
+    const pct = Number(e.target.value);
+    setter(pct / 100);
+    if (labelEl) labelEl.textContent = `${pct}%`;
+  });
+}
+
+bindAudioSlider(
+  hudElements.volMaster,
+  hudElements.volMasterVal,
+  effects.setMasterVolume
+);
+bindAudioSlider(
+  hudElements.volEngine,
+  hudElements.volEngineVal,
+  effects.setEngineVolume
+);
+bindAudioSlider(
+  hudElements.volFoley,
+  hudElements.volFoleyVal,
+  effects.setFoleyVolume
+);
+bindAudioSlider(
+  hudElements.volAmbient,
+  hudElements.volAmbientVal,
+  effects.setAmbientVolume
+);
+
+if (hudElements.menuBtnMute) {
+  hudElements.menuBtnMute.addEventListener('click', () => {
+    effects.initAudio();
+    effects.setMuted(!effects.isMuted());
+  });
+}
+
+if (hudElements.btnCrawler) {
+  hudElements.btnCrawler.addEventListener('click', () => {
+    effects.initAudio();
+    if (!vehicle.isWrecked()) {
+      vehicle.setCrawlerMode(!vehicle.getCrawlerMode());
+    }
+  });
+}
+
+syncRadioUi(effects.getTrackIndex(), effects.isMuted());
+
+function openSummary({ isWreck = false, reason = null }) {
+  if (!hudElements.summaryOverlay) return;
+  hudElements.summaryOverlay.classList.toggle('is-wreck', isWreck);
+
+  if (isWreck) {
+    if (hudElements.summaryTag) {
+      hudElements.summaryTag.textContent =
+        reason === 'fall'
+          ? '// UPADEK W PRZEPAŚĆ — POŻAR //'
+          : '// AWARIA POJAZDU — POŻAR SILNIKA //';
+    }
+    if (hudElements.summaryTitle) {
+      hudElements.summaryTitle.textContent = 'AUTO STANĘŁO W OGNIU';
+    }
+    if (hudElements.summarySubtitle) {
+      hudElements.summarySubtitle.textContent =
+        reason === 'fall'
+          ? 'Terenówka spadła ze stromego zbocza i stanęła w płomieniach. Zacznij wyprawę od nowa.'
+          : 'Zbyt mocne uderzenie zniszczyło silnik i wywołało pożar. Zacznij wyprawę od nowa.';
+    }
+    if (hudElements.btnReplay) {
+      hudElements.btnReplay.textContent = '> ZACZNIJ OD NOWA';
+    }
+  } else {
+    if (hudElements.summaryTag) {
+      hudElements.summaryTag.textContent = '// WYPRAWA ZAKOŃCZONA //';
+    }
+    if (hudElements.summaryTitle) {
+      hudElements.summaryTitle.textContent = 'SZCZYT OSIĄGNIĘTY';
+    }
+    if (hudElements.summarySubtitle) {
+      hudElements.summarySubtitle.textContent =
+        'Wszystkie górskie kapliczki zostały odnalezione w wieczornej mgle.';
+    }
+    if (hudElements.btnReplay) {
+      hudElements.btnReplay.textContent = '> ZAGRAJ PONOWNIE';
+    }
+  }
+
+  if (hudElements.summaryTime) {
+    hudElements.summaryTime.textContent = formatTime(runTimeSeconds, true);
+  }
+  if (hudElements.summaryCount) {
+    hudElements.summaryCount.textContent = `${checkpoints.getCollectedCount()} / ${checkpoints.totalCount}`;
+  }
+  if (hudElements.summaryDistance) {
+    hudElements.summaryDistance.textContent = `${Math.round(distanceDrivenMeters)} M`;
+  }
+  if (hudElements.summaryMaxSpeed) {
+    hudElements.summaryMaxSpeed.textContent = `${maxSpeedKmh} KM/H`;
+  }
+
+  hudElements.summaryOverlay.classList.remove('is-hidden');
+}
+
+// --- Trasa 10 klimatycznych kapliczek ze świeczkami ---
+const checkpoints = createCheckpoints({
+  scene,
+  getTerrainHeight: terrain.getHeight,
+  onCapture(collected, total, name) {
+    if (hudElements.checkpoints) {
+      hudElements.checkpoints.textContent = `${collected} / ${total}`;
+    }
+    effects.playCheckpointChime();
+    showToast(`> ZALICZONO: ${name.toUpperCase()}`);
+  },
+  onComplete() {
+    openSummary({ isWreck: false });
+  },
+});
+
+if (hudElements.checkpoints) {
+  hudElements.checkpoints.textContent = `0 / ${checkpoints.totalCount}`;
+}
+
+if (hudElements.btnReplay) {
+  hudElements.btnReplay.addEventListener('click', () => {
+    runTimeSeconds = 0;
+    distanceDrivenMeters = 0;
+    maxSpeedKmh = 0;
+    toastTimer = 0;
+    pendingWreckSummaryTimer = -1;
+    pendingWreckReason = null;
+    compassInitialized = false;
+    if (hudElements.toast) hudElements.toast.classList.remove('is-visible');
+    if (hudElements.summaryOverlay) {
+      hudElements.summaryOverlay.classList.add('is-hidden');
+      hudElements.summaryOverlay.classList.remove('is-wreck');
+    }
+    vehicle.resetToStart();
+    prevCarPosForDist.copy(vehicle.chassisMesh.position);
+    checkpoints.reset();
+    if (hudElements.checkpoints) {
+      hudElements.checkpoints.textContent = `0 / ${checkpoints.totalCount}`;
+    }
+    // Ustaw kamerę od razu za autem na starcie
+    cameraState.yawOffset = 0;
+    cameraState.pitch = DEFAULT_PITCH;
+    cameraState.distance = DEFAULT_DISTANCE;
+    computeChaseTargets(desiredCamPos, desiredLookAt);
+    camera.position.copy(desiredCamPos);
+    currentLookAt.copy(desiredLookAt);
+    camera.lookAt(currentLookAt);
+  });
+}
+
+function updateHud(delta) {
+  const isRunActive = !checkpoints.isCompleted() && !vehicle.isWrecked();
+  if (isRunActive) {
+    runTimeSeconds += delta;
+
+    // Zliczaj przejechany dystans i maksymalną prędkość do podsumowania
+    const carPos = vehicle.chassisMesh.position;
+    const stepDist = prevCarPosForDist.distanceTo(carPos);
+    if (stepDist < 5.0) {
+      distanceDrivenMeters += stepDist;
+    }
+    prevCarPosForDist.copy(carPos);
+  }
+
+  // Opóźnione pokazanie ekranu podsumowania po zapaleniu się auta
+  if (pendingWreckSummaryTimer > 0) {
+    pendingWreckSummaryTimer -= delta;
+    if (pendingWreckSummaryTimer <= 0) {
+      pendingWreckSummaryTimer = -1;
+      openSummary({ isWreck: true, reason: pendingWreckReason });
+    }
+  }
+
+  // Licznik czasu
+  if (hudElements.timer) {
+    hudElements.timer.textContent = formatTime(runTimeSeconds, false);
+  }
+
+  // Wygaszanie powiadomienia o zaliczeniu kapliczki
+  if (toastTimer > 0) {
+    toastTimer -= delta;
+    if (toastTimer <= 0 && hudElements.toast) {
+      hudElements.toast.classList.remove('is-visible');
+    }
+  }
+
+  // Kompas i dystans do kolejnego aktywnego checkpointu
+  const active = checkpoints.getActiveCheckpoint();
+  if (active) {
+    const carPos = vehicle.chassisMesh.position;
+    const tx = active.position.x - carPos.x;
+    const tz = active.position.z - carPos.z;
+    const dist = Math.hypot(tx, tz);
+
+    if (hudElements.distance) {
+      hudElements.distance.textContent = `${Math.round(dist)} M`;
+    }
+    if (hudElements.targetName) {
+      hudElements.targetName.textContent = active.name.toUpperCase();
+    }
+
+    // Kierunek względem przodu pojazdu (forwardDir zrzutowany na XZ) z płynnym obrotem strzałki
+    const rightX = -forwardDir.z;
+    const rightZ = forwardDir.x;
+    const dotFwd = tx * forwardDir.x + tz * forwardDir.z;
+    const dotRight = tx * rightX + tz * rightZ;
+    const targetDeg = THREE.MathUtils.radToDeg(Math.atan2(dotRight, dotFwd));
+
+    if (!compassInitialized) {
+      smoothCompassDeg = targetDeg;
+      compassInitialized = true;
+    } else {
+      // Płynna interpolacja po najkrótszym łuku (bez nagłego przeskoku przy zmianie kapliczki)
+      let diff = ((targetDeg - smoothCompassDeg + 540) % 360) - 180;
+      const compassAlpha = 1 - Math.exp(-6.5 * delta);
+      smoothCompassDeg += diff * compassAlpha;
+    }
+
+    if (hudElements.compassArrow) {
+      hudElements.compassArrow.style.transform = `rotate(${smoothCompassDeg.toFixed(1)}deg)`;
+    }
+  } else {
+    if (hudElements.targetName) hudElements.targetName.textContent = 'TRASA UKOŃCZONA';
+    if (hudElements.distance) hudElements.distance.textContent = '0 M';
+  }
+
+  // Prędkościomierz cyfrowy + pasek segmentowy
+  const speedKmh = vehicle.getSpeedKmh();
+  if (isRunActive && speedKmh > maxSpeedKmh) {
+    maxSpeedKmh = speedKmh;
+  }
+  if (hudElements.speed) {
+    hudElements.speed.textContent = String(speedKmh).padStart(2, '0');
+  }
+  const litBars = Math.min(
+    hudElements.speedBars.length,
+    Math.round((speedKmh / 55) * hudElements.speedBars.length)
+  );
+  for (let i = 0; i < hudElements.speedBars.length; i++) {
+    hudElements.speedBars[i].classList.toggle('is-lit', i < litBars);
+  }
+
+  // Stan trybu 4x4 LOW + LIFT (pneumatyczny pasek prześwitu)
+  const inCrawler = vehicle.getCrawlerMode();
+  const liftPct = vehicle.getLiftProgress();
+  if (hudElements.speedPanel) {
+    hudElements.speedPanel.classList.toggle('is-crawler', inCrawler);
+  }
+  if (hudElements.btnCrawler) {
+    hudElements.btnCrawler.classList.toggle('is-on', inCrawler);
+  }
+  if (hudElements.crawlerLabel) {
+    hudElements.crawlerLabel.textContent = inCrawler
+      ? '▲ 4x4 LOW · LIFT'
+      : '4H STANDARD';
+  }
+  if (hudElements.crawlerCm) {
+    hudElements.crawlerCm.textContent = `+${Math.round(liftPct * 28)} CM`;
+  }
+  if (hudElements.crawlerFill) {
+    hudElements.crawlerFill.style.width = `${(liftPct * 100).toFixed(1)}%`;
+  }
+
+  // Stan świateł [L] i [K]
+  if (hudElements.lampMain) {
+    hudElements.lampMain.classList.toggle('is-on', vehicle.getHeadlightsOn());
+  }
+  if (hudElements.lampLed) {
+    hudElements.lampLed.classList.toggle('is-on', vehicle.getLightbarOn());
+  }
+}
+
+// --- Hybrydowa kamera podążająca (chase camera + swobodny obrót myszą i zoom) ---
+const DEFAULT_DISTANCE = 9.5;
+const MIN_DISTANCE = 5.5;
+const MAX_DISTANCE = 18.0;
+const DEFAULT_PITCH = 0.36; // ok. 20° nad poziomem
+const MIN_PITCH = 0.1;
+const MAX_PITCH = 1.15;
+const LOOK_AHEAD_DISTANCE = 4.5;
+const LOOK_AHEAD_HEIGHT = 1.25;
+const CAMERA_POS_SMOOTHING = 5.5;
+const CAMERA_LOOK_SMOOTHING = 9.0;
+const AUTO_RETURN_DELAY = 2.2; // sekundy jazdy przed powrotem za tył auta
+const AUTO_RETURN_SPEED = 2.4;
+
+const cameraState = {
+  yawOffset: 0,
+  pitch: DEFAULT_PITCH,
+  distance: DEFAULT_DISTANCE,
+  isDragging: false,
+  lastPointerX: 0,
+  lastPointerY: 0,
+  idleTime: 0,
+};
+
+const domElement = renderer.domElement;
+domElement.style.cursor = 'grab';
+
+domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+
+domElement.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 && e.button !== 2) return;
+  cameraState.isDragging = true;
+  cameraState.lastPointerX = e.clientX;
+  cameraState.lastPointerY = e.clientY;
+  cameraState.idleTime = 0;
+  domElement.style.cursor = 'grabbing';
+  domElement.setPointerCapture(e.pointerId);
+});
+
+domElement.addEventListener('pointermove', (e) => {
+  if (!cameraState.isDragging) return;
+  const dx = e.clientX - cameraState.lastPointerX;
+  const dy = e.clientY - cameraState.lastPointerY;
+  cameraState.lastPointerX = e.clientX;
+  cameraState.lastPointerY = e.clientY;
+  cameraState.idleTime = 0;
+
+  cameraState.yawOffset -= dx * 0.006;
+  cameraState.pitch = THREE.MathUtils.clamp(
+    cameraState.pitch + dy * 0.005,
+    MIN_PITCH,
+    MAX_PITCH
+  );
+});
+
+function stopDragging(e) {
+  if (!cameraState.isDragging) return;
+  cameraState.isDragging = false;
+  domElement.style.cursor = 'grab';
+  if (domElement.hasPointerCapture(e.pointerId)) {
+    domElement.releasePointerCapture(e.pointerId);
+  }
+}
+
+domElement.addEventListener('pointerup', stopDragging);
+domElement.addEventListener('pointercancel', stopDragging);
+
+domElement.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    cameraState.distance = THREE.MathUtils.clamp(
+      cameraState.distance + e.deltaY * 0.008,
+      MIN_DISTANCE,
+      MAX_DISTANCE
+    );
+  },
+  { passive: false }
+);
+
+// Podwójne kliknięcie od razu ustawia kamerę za autem
+domElement.addEventListener('dblclick', () => {
+  cameraState.yawOffset = 0;
+  cameraState.pitch = DEFAULT_PITCH;
+  cameraState.distance = DEFAULT_DISTANCE;
+});
+
+const forwardDir = new THREE.Vector3();
+const orbitDir = new THREE.Vector3();
+const desiredCamPos = new THREE.Vector3();
+const desiredLookAt = new THREE.Vector3();
+const currentLookAt = new THREE.Vector3();
+const upAxis = new THREE.Vector3(0, 1, 0);
+
+function normalizeAngle(angle) {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function updateCameraOrbit(delta) {
+  if (cameraState.isDragging) return;
+
+  const speed = vehicle.chassisBody.velocity.length();
+  const isDriving =
+    speed > 1.5 && (vehicle.input.forward || vehicle.input.backward);
+
+  if (isDriving) {
+    cameraState.idleTime += delta;
+    if (cameraState.idleTime >= AUTO_RETURN_DELAY) {
+      const returnAlpha = 1 - Math.exp(-AUTO_RETURN_SPEED * delta);
+      cameraState.yawOffset = THREE.MathUtils.lerp(
+        normalizeAngle(cameraState.yawOffset),
+        0,
+        returnAlpha
+      );
+      cameraState.pitch = THREE.MathUtils.lerp(
+        cameraState.pitch,
+        DEFAULT_PITCH,
+        returnAlpha
+      );
+    }
+  } else {
+    cameraState.idleTime = 0;
+  }
+}
+
+function computeChaseTargets(outPos, outLook) {
+  const carPos = vehicle.chassisMesh.position;
+
+  // Kierunek jazdy auta (-Z lokalnie) zrzutowany na płaszczyznę poziomą XZ
+  forwardDir.set(0, 0, -1).applyQuaternion(vehicle.chassisMesh.quaternion);
+  forwardDir.y = 0;
+  if (forwardDir.lengthSq() < 1e-4) {
+    forwardDir.set(0, 0, -1);
+  } else {
+    forwardDir.normalize();
+  }
+
+  // Kierunek od auta do kamery: domyślnie z tyłu (-forwardDir), obrócony o yawOffset i pitch
+  orbitDir.copy(forwardDir).negate().applyAxisAngle(upAxis, cameraState.yawOffset);
+  const horizDist = Math.cos(cameraState.pitch) * cameraState.distance;
+  const vertOffset = Math.sin(cameraState.pitch) * cameraState.distance + 1.0;
+
+  outPos.copy(carPos).addScaledVector(orbitDir, horizDist);
+  outPos.y = carPos.y + vertOffset;
+
+  // Zabezpieczenie przed przenikaniem kamery pod pagórki terenu
+  const minCamY = terrain.getHeight(outPos.x, outPos.z) + 1.4;
+  if (outPos.y < minCamY) {
+    outPos.y = minCamY;
+  }
+
+  // W widoku z tyłu patrzymy lekko przed maskę; przy obracaniu wokół auta centrujemy na pojeździe
+  const lookAheadWeight = Math.max(0, Math.cos(cameraState.yawOffset));
+  outLook
+    .copy(carPos)
+    .addScaledVector(forwardDir, LOOK_AHEAD_DISTANCE * lookAheadWeight);
+  outLook.y = carPos.y + LOOK_AHEAD_HEIGHT;
+}
+
+// Ustawienie początkowe kamery od razu za pojazdem (bez gwałtownego przeskoku na starcie)
+computeChaseTargets(desiredCamPos, desiredLookAt);
+camera.position.copy(desiredCamPos);
+currentLookAt.copy(desiredLookAt);
+camera.lookAt(currentLookAt);
+
+// --- Obsługa zmiany rozmiaru okna ---
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// --- Pętla główna (sterowanie + fizyka 120 Hz + podklatkowa interpolacja + kamera) ---
+const clock = new THREE.Clock();
+const FIXED_TIME_STEP = 1 / 120;
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  const delta = Math.min(clock.getDelta(), 0.05);
+
+  vehicle.updateControls(delta);
+  world.step(FIXED_TIME_STEP, delta, 6);
+  vehicle.syncVisuals(delta);
+
+  // Płynne podążanie kamery + obsługa obrotu myszą (lerp niezależny od FPS)
+  updateCameraOrbit(delta);
+  computeChaseTargets(desiredCamPos, desiredLookAt);
+  const posSmooth = cameraState.isDragging ? 16.0 : CAMERA_POS_SMOOTHING;
+  const posAlpha = 1 - Math.exp(-posSmooth * delta);
+  const lookAlpha = 1 - Math.exp(-CAMERA_LOOK_SMOOTHING * delta);
+  camera.position.lerp(desiredCamPos, posAlpha);
+  currentLookAt.lerp(desiredLookAt, lookAlpha);
+  camera.lookAt(currentLookAt);
+
+  // Aktualizacja atmosfery: kopuła nieba, cienie zachodzącego słońca i opadające jesienne liście
+  atmosphere.update(delta, vehicle.chassisMesh.position, camera.position);
+
+  // Aktualizacja kapliczek-checkpointów, efektów (audio + kurz spod kół) i HUD
+  checkpoints.update(delta, vehicle.chassisMesh.position);
+  effects.update(delta);
+  updateHud(delta);
+
+  renderer.render(scene, camera);
+}
+
+animate();

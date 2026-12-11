@@ -1,0 +1,1563 @@
+import * as THREE from 'three';
+import { getRoadInfo } from './road.js';
+
+/**
+ * 4 oryginalne, generowane proceduralnie utwory Lo-Fi (100% Web Audio API, bez praw autorskich).
+ * Każdy utwór ma własne tempo (BPM), progresję ciepłych akordów (Rhodes EP), bas i linię melodyczną.
+ */
+export const LOFI_TRACKS = [
+  {
+    id: 'autumn-drift',
+    title: '01 // AUTUMN DRIFT',
+    subtitle: '74 BPM · CIEPŁE RHODES',
+    bpm: 74,
+    // Fmaj7 -> Dm9 -> Gm9 -> C13
+    chords: [
+      [53, 57, 60, 64, 67],
+      [50, 53, 57, 60, 64],
+      [55, 58, 62, 65, 69],
+      [48, 52, 58, 62, 69],
+    ],
+    bass: [41, 38, 43, 36],
+    melody: [72, 74, 76, 72, 69, 72, 74, 79],
+    vinylLevel: 0.045,
+    drumLevel: 0.24,
+  },
+  {
+    id: 'misty-valley',
+    title: '02 // MISTY VALLEY',
+    subtitle: '68 BPM · WIECZORNA MGŁA',
+    bpm: 68,
+    // Em9 -> Cmaj9 -> Am9 -> B7alt
+    chords: [
+      [52, 55, 59, 62, 66],
+      [48, 52, 55, 59, 62],
+      [45, 48, 52, 55, 59],
+      [47, 51, 57, 60, 64],
+    ],
+    bass: [40, 36, 33, 35],
+    melody: [71, 74, 76, 79, 76, 74, 71, 67],
+    vinylLevel: 0.055,
+    drumLevel: 0.2,
+  },
+  {
+    id: 'pine-ridge',
+    title: '03 // PINE RIDGE',
+    subtitle: '80 BPM · GÓRSKA TRASA',
+    bpm: 80,
+    // Dmaj9 -> Bm9 -> Gmaj9 -> A13
+    chords: [
+      [50, 54, 57, 61, 64],
+      [47, 50, 54, 57, 61],
+      [55, 59, 62, 66, 69],
+      [45, 49, 55, 59, 66],
+    ],
+    bass: [38, 35, 43, 33],
+    melody: [74, 76, 78, 81, 78, 76, 73, 74],
+    vinylLevel: 0.04,
+    drumLevel: 0.26,
+  },
+  {
+    id: 'campfire-tape',
+    title: '04 // CAMPFIRE TAPE',
+    subtitle: '64 BPM · PRZY OGNISKU',
+    bpm: 64,
+    // Cmaj9 -> Am11 -> Fmaj7 -> G6
+    chords: [
+      [48, 52, 55, 59, 62],
+      [45, 48, 52, 55, 62],
+      [53, 57, 60, 64, 67],
+      [55, 59, 62, 64, 67],
+    ],
+    bass: [36, 33, 41, 43],
+    melody: [72, 76, 79, 76, 74, 72, 69, 71],
+    vinylLevel: 0.065,
+    drumLevel: 0.14,
+  },
+];
+
+function midiToFreq(midi) {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+/**
+ * Tworzy bufor szumu różowego/ciepłego (do wiatru, perkusji szczotkowej, trzasków winylu i wydechu).
+ */
+function createNoiseBuffer(ctx, durationSec = 3.0) {
+  const sampleRate = ctx.sampleRate;
+  const length = Math.floor(sampleRate * durationSec);
+  const buffer = ctx.createBuffer(1, length, sampleRate);
+  const data = buffer.getChannelData(0);
+
+  let b0 = 0;
+  let b1 = 0;
+  let b2 = 0;
+  for (let i = 0; i < length; i++) {
+    const white = Math.random() * 2 - 1;
+    b0 = 0.997 * b0 + white * 0.029;
+    b1 = 0.985 * b1 + white * 0.032;
+    b2 = 0.95 * b2 + white * 0.048;
+    data[i] = (b0 + b1 + b2 + white * 0.06) * 1.4;
+  }
+  return buffer;
+}
+
+/**
+ * Tworzy bufor delikatnego trzasku winylowego dla klimatu lo-fi.
+ */
+function createVinylBuffer(ctx, durationSec = 4.0) {
+  const sampleRate = ctx.sampleRate;
+  const length = Math.floor(sampleRate * durationSec);
+  const buffer = ctx.createBuffer(1, length, sampleRate);
+  const data = buffer.getChannelData(0);
+
+  for (let i = 0; i < length; i++) {
+    let sample = (Math.random() * 2 - 1) * 0.035;
+    // Rzadkie, miękkie pyknięcia starej płyty
+    if (Math.random() < 0.00055) {
+      sample += (Math.random() * 2 - 1) * 0.65;
+    }
+    data[i] = sample;
+  }
+  return buffer;
+}
+
+/**
+ * Tekstura miękkiej chmurki kurzu / opadłego listka spod tylnych kół.
+ */
+function createDustTexture() {
+  if (typeof document === 'undefined') return null;
+
+  const size = 32;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const half = size / 2;
+  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0.58)');
+  grad.addColorStop(0.55, 'rgba(255, 255, 255, 0.24)');
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * System cząsteczek kurzu i jesiennych liści wylatujących spod tylnych kół przy szybszej jeździe.
+ */
+function createWheelDustSystem(scene, maxParticles = 180) {
+  const positions = new Float32Array(maxParticles * 3);
+  const colors = new Float32Array(maxParticles * 3);
+  const velocities = new Float32Array(maxParticles * 3);
+  const ages = new Float32Array(maxParticles);
+  const lifetimes = new Float32Array(maxParticles);
+  const active = new Uint8Array(maxParticles);
+
+  // Ukryj nieaktywne cząsteczki głęboko pod mapą
+  for (let i = 0; i < maxParticles; i++) {
+    positions[i * 3 + 1] = -9999;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const dustTex = createDustTexture();
+  const matParams = {
+    size: 0.82,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.38,
+    depthWrite: false,
+    sizeAttenuation: true,
+  };
+  if (dustTex) {
+    matParams.map = dustTex;
+  }
+  const material = new THREE.PointsMaterial(matParams);
+
+  const points = new THREE.Points(geometry, material);
+  points.frustumCulled = false;
+  scene.add(points);
+
+  // Przygaszone, wieczorne barwy (PointsMaterial nie podlega cieniowaniu, więc kolory są ciemniejsze)
+  const dustColorDirt = new THREE.Color(0x4b3b2b);
+  const dustColorMud = new THREE.Color(0x281d14);
+  const leafColors = [
+    new THREE.Color(0x7c4419),
+    new THREE.Color(0x875f1c),
+    new THREE.Color(0x632914),
+  ];
+
+  let cursor = 0;
+  let spawnAccum = 0;
+  const SPEED_THRESHOLD_MS = 1.8; // ~6.5 km/h — próg pojawiania się kurzu i liści
+
+  function spawnParticle(wx, wy, wz, vx, vy, vz, isMud, isLeaf) {
+    const i = cursor;
+    cursor = (cursor + 1) % maxParticles;
+
+    active[i] = 1;
+    ages[i] = 0;
+    lifetimes[i] = isLeaf ? 1.1 + Math.random() * 0.7 : 0.7 + Math.random() * 0.55;
+
+    positions[i * 3] = wx + (Math.random() - 0.5) * 0.35;
+    positions[i * 3 + 1] = wy - 0.36 + Math.random() * 0.14;
+    positions[i * 3 + 2] = wz + (Math.random() - 0.5) * 0.35;
+
+    velocities[i * 3] = vx + (Math.random() - 0.5) * 1.4;
+    velocities[i * 3 + 1] = vy + (isLeaf ? 1.6 : 0.95) + Math.random() * 1.1;
+    velocities[i * 3 + 2] = vz + (Math.random() - 0.5) * 1.4;
+
+    let col;
+    if (isLeaf) {
+      col = leafColors[Math.floor(Math.random() * leafColors.length)];
+    } else {
+      col = isMud ? dustColorMud : dustColorDirt;
+    }
+    const shade = 0.86 + Math.random() * 0.28;
+    colors[i * 3] = Math.min(1, col.r * shade);
+    colors[i * 3 + 1] = Math.min(1, col.g * shade);
+    colors[i * 3 + 2] = Math.min(1, col.b * shade);
+  }
+
+  let activeCount = 0;
+
+  function update(delta, vehicle) {
+    const vel = vehicle.chassisBody.velocity;
+    const speed = Math.hypot(vel.x, vel.z);
+
+    // Emituj kurz i liście spod tylnych kół (indeksy 2 i 3), gdy auto jedzie szybciej niż próg
+    if (speed > SPEED_THRESHOLD_MS) {
+      const rate = Math.min(58, (speed - SPEED_THRESHOLD_MS) * 6.8 + 10);
+      spawnAccum += rate * delta;
+
+      while (spawnAccum >= 1) {
+        spawnAccum -= 1;
+        for (const wIdx of [2, 3]) {
+          const wheelInfo = vehicle.vehicle.wheelInfos[wIdx];
+          if (!wheelInfo || !wheelInfo.isInContact) continue;
+
+          const wp = vehicle.wheelMeshes[wIdx].position;
+          const road = getRoadInfo(wp.x, wp.z);
+          const isMud = (road && road.surface === 'mud') || wp.y < -1.2;
+          const isLeaf = Math.random() < 0.28;
+
+          // Wyrzut lekko w przeciwną stronę do jazdy
+          spawnParticle(
+            wp.x,
+            wp.y,
+            wp.z,
+            -vel.x * 0.22,
+            0.25,
+            -vel.z * 0.22,
+            isMud,
+            isLeaf
+          );
+        }
+      }
+    } else {
+      spawnAccum = 0;
+    }
+
+    // Aktualizacja pozycji aktywnych cząsteczek
+    let alive = 0;
+    for (let i = 0; i < maxParticles; i++) {
+      if (!active[i]) continue;
+
+      ages[i] += delta;
+      if (ages[i] >= lifetimes[i]) {
+        active[i] = 0;
+        positions[i * 3 + 1] = -9999;
+        continue;
+      }
+
+      alive++;
+      const idx = i * 3;
+      const drag = Math.exp(-2.1 * delta);
+      velocities[idx] *= drag;
+      velocities[idx + 1] -= 2.2 * delta; // delikatne opadanie
+      velocities[idx + 2] *= drag;
+
+      positions[idx] += velocities[idx] * delta;
+      positions[idx + 1] += velocities[idx + 1] * delta;
+      positions[idx + 2] += velocities[idx + 2] * delta;
+    }
+
+    activeCount = alive;
+    geometry.attributes.position.needsUpdate = true;
+    geometry.attributes.color.needsUpdate = true;
+  }
+
+  return {
+    points,
+    update,
+    getActiveCount: () => activeCount,
+  };
+}
+
+/**
+ * Tworzy kompletny moduł immersji:
+ * - proceduralny dźwięk silnika terenówki (Web Audio API, klawisz M wycisza całość),
+ * - proceduralne radio Lo-Fi (4 autorskie utwory + tryb OFF),
+ * - kontekstowe dźwięki natury (wiatr, świerszcze, żaby w dolinach, sowa i kukułka w lesie),
+ * - efekt kurzu i jesiennych liści wylatujących spod tylnych kół.
+ */
+export function createEffects({ scene, vehicle, onMuteChange, onTrackChange }) {
+  const dust = createWheelDustSystem(scene, 180);
+
+  let audioCtx = null;
+  let masterGain = null;
+  let isMuted = false;
+  let isAudioStarted = false;
+  let masterVolume = 0.85;
+  let engineVolume = 1.0;
+  let foleyVolume = 1.0;
+  let ambientVolume = 1.0;
+
+  // Węzły silnika
+  let engineOscMain = null;
+  let engineOscSub = null;
+  let engineFilter = null;
+  let engineGain = null;
+  let engineNoiseGain = null;
+
+  // Węzły radia Lo-Fi
+  let lofiGain = null;
+  let lofiFilter = null;
+  let vinylGain = null;
+  let currentTrackIndex = 0; // 0..3 lub -1 (wyłączone)
+  let radioVolume = 0.55;
+  let stepIndex = 0;
+  let stepTimer = 0;
+
+  // Węzły ambientu natury, foley pojazdu i dźwięku pożaru
+  let ambientGain = null;
+  let foleyGain = null;
+  let windGain = null;
+  let windFilter = null;
+  let fireLoopGain = null;
+  let fireCrackleTimer = 0.08;
+  let noiseBuffer = null;
+
+  // Stan kół do wykrywania uderzeń opon, skoków zawieszenia i wjazdu na drewno/kamienie
+  const prevWheelInContact = [true, true, true, true];
+  const prevWheelSuspLen = [0.76, 0.76, 0.76, 0.76];
+  const prevWheelSurface = [null, null, null, null];
+  const prevWheelBody = [null, null, null, null];
+
+  // Cooldowny (w sekundach), żeby dźwięki były naturalne i nigdy się nie nakładały w szum
+  const foleyCooldowns = {
+    suspHit: 0,
+    suspCreak: 0,
+    tireThud: 0,
+    woodClunk: 0,
+    woodCreak: 0,
+    rockHit: 0,
+    mudSquelch: 0,
+    chassisHit: 0,
+  };
+
+  // Statystyki wyzwoleń (przydatne do weryfikacji)
+  const foleyStats = {
+    suspHits: 0,
+    suspCreaks: 0,
+    tireThuds: 0,
+    woodClunks: 0,
+    woodCreaks: 0,
+    rockHits: 0,
+    mudSquelches: 0,
+    chassisHits: 0,
+  };
+
+  // Timery dla odgłosów zwierząt zależnych od miejsca na mapie
+  let owlTimer = 7 + Math.random() * 10;
+  let cuckooTimer = 11 + Math.random() * 12;
+  let cricketTimer = 0.6;
+  let frogTimer = 1.8;
+
+  function initAudio() {
+    if (isAudioStarted) {
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      return;
+    }
+
+    const AudioContextClass =
+      typeof window !== 'undefined' &&
+      (window.AudioContext || window.webkitAudioContext);
+    if (!AudioContextClass) return;
+
+    audioCtx = new AudioContextClass();
+    isAudioStarted = true;
+
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = isMuted ? 0 : masterVolume;
+    masterGain.connect(audioCtx.destination);
+
+    noiseBuffer = createNoiseBuffer(audioCtx, 3.0);
+
+    // --- 1. Proceduralny dźwięk silnika 4x4 (sawtooth + triangle + ciepły lowpass) ---
+    engineFilter = audioCtx.createBiquadFilter();
+    engineFilter.type = 'lowpass';
+    engineFilter.frequency.value = 165;
+    engineFilter.Q.value = 2.4;
+
+    engineGain = audioCtx.createGain();
+    engineGain.gain.value = 0.14;
+    engineFilter.connect(engineGain);
+    engineGain.connect(masterGain);
+
+    engineOscMain = audioCtx.createOscillator();
+    engineOscMain.type = 'sawtooth';
+    engineOscMain.frequency.value = 46;
+    const mainOscGain = audioCtx.createGain();
+    mainOscGain.gain.value = 0.55;
+    engineOscMain.connect(mainOscGain);
+    mainOscGain.connect(engineFilter);
+    engineOscMain.start();
+
+    engineOscSub = audioCtx.createOscillator();
+    engineOscSub.type = 'triangle';
+    engineOscSub.frequency.value = 25;
+    const subOscGain = audioCtx.createGain();
+    subOscGain.gain.value = 0.72;
+    engineOscSub.connect(subOscGain);
+    subOscGain.connect(engineFilter);
+    engineOscSub.start();
+
+    // Delikatny szmer wydechu i opon na szutrze
+    const exhaustNoise = audioCtx.createBufferSource();
+    exhaustNoise.buffer = noiseBuffer;
+    exhaustNoise.loop = true;
+    const exhaustFilter = audioCtx.createBiquadFilter();
+    exhaustFilter.type = 'bandpass';
+    exhaustFilter.frequency.value = 140;
+    exhaustFilter.Q.value = 1.2;
+    engineNoiseGain = audioCtx.createGain();
+    engineNoiseGain.gain.value = 0.04;
+    exhaustNoise.connect(exhaustFilter);
+    exhaustFilter.connect(engineNoiseGain);
+    engineNoiseGain.connect(engineGain);
+    exhaustNoise.start();
+
+    // --- 2. Szyna radia Lo-Fi (ciepły filtr lowpass + delikatny trzask winylu) ---
+    lofiFilter = audioCtx.createBiquadFilter();
+    lofiFilter.type = 'lowpass';
+    lofiFilter.frequency.value = 2100;
+    lofiFilter.Q.value = 0.7;
+
+    lofiGain = audioCtx.createGain();
+    lofiGain.gain.value = currentTrackIndex >= 0 ? radioVolume * 0.42 : 0;
+    lofiFilter.connect(lofiGain);
+    lofiGain.connect(masterGain);
+
+    const vinylSrc = audioCtx.createBufferSource();
+    vinylSrc.buffer = createVinylBuffer(audioCtx, 4.0);
+    vinylSrc.loop = true;
+    const vinylFilter = audioCtx.createBiquadFilter();
+    vinylFilter.type = 'bandpass';
+    vinylFilter.frequency.value = 1800;
+    vinylFilter.Q.value = 0.8;
+    vinylGain = audioCtx.createGain();
+    vinylGain.gain.value =
+      currentTrackIndex >= 0 ? LOFI_TRACKS[currentTrackIndex].vinylLevel : 0;
+    vinylSrc.connect(vinylFilter);
+    vinylFilter.connect(vinylGain);
+    vinylGain.connect(lofiGain);
+    vinylSrc.start();
+
+    // --- 3. Szyna ambientu natury (wiatr w koronach drzew + odgłosy zwierząt) ---
+    ambientGain = audioCtx.createGain();
+    ambientGain.gain.value = 0.45 * ambientVolume;
+    ambientGain.connect(masterGain);
+
+    // --- 4. Szyna dźwięków podwozia, zawieszenia, opon, drewna i skał (foley) ---
+    foleyGain = audioCtx.createGain();
+    foleyGain.gain.value = 0.65 * foleyVolume;
+    foleyGain.connect(masterGain);
+
+    // --- 5. Ciągły ciepły pomruk płomieni (aktywowany, gdy auto stoi w ogniu) ---
+    const fireNoise = audioCtx.createBufferSource();
+    fireNoise.buffer = noiseBuffer;
+    fireNoise.loop = true;
+    const fireLowpass = audioCtx.createBiquadFilter();
+    fireLowpass.type = 'lowpass';
+    fireLowpass.frequency.value = 460;
+    fireLowpass.Q.value = 1.4;
+    fireLoopGain = audioCtx.createGain();
+    fireLoopGain.gain.value = 0;
+    fireNoise.connect(fireLowpass);
+    fireLowpass.connect(fireLoopGain);
+    fireLoopGain.connect(masterGain);
+    fireNoise.start();
+
+    const windSrc = audioCtx.createBufferSource();
+    windSrc.buffer = noiseBuffer;
+    windSrc.loop = true;
+    windFilter = audioCtx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.value = 340;
+    windFilter.Q.value = 1.1;
+    windGain = audioCtx.createGain();
+    windGain.gain.value = 0.07;
+    windSrc.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(ambientGain);
+    windSrc.start();
+  }
+
+  // --- Syntezator Cozy Lo-Fi (Rhodes EP, bas, miękka perkusja, melodia) ---
+  function playRhodesChord(notes, time, duration) {
+    if (!audioCtx || !lofiFilter) return;
+    const chordGain = audioCtx.createGain();
+    chordGain.gain.setValueAtTime(0.0001, time);
+    chordGain.gain.linearRampToValueAtTime(0.18, time + 0.045);
+    chordGain.gain.exponentialRampToValueAtTime(0.08, time + duration * 0.65);
+    chordGain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+    chordGain.connect(lofiFilter);
+
+    for (let i = 0; i < notes.length; i++) {
+      const freq = midiToFreq(notes[i]);
+      const osc = audioCtx.createOscillator();
+      osc.type = i % 2 === 0 ? 'triangle' : 'sine';
+      // Subtelny analogowy detune (taśma kasetowa lo-fi)
+      osc.frequency.setValueAtTime(freq, time);
+      osc.detune.setValueAtTime((Math.random() - 0.5) * 9, time);
+      osc.connect(chordGain);
+      osc.start(time + i * 0.018); // miękki arpeggio-strum
+      osc.stop(time + duration + 0.08);
+    }
+  }
+
+  function playLofiBass(midiNote, time, duration) {
+    if (!audioCtx || !lofiFilter) return;
+    const osc = audioCtx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(midiToFreq(midiNote), time);
+
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0001, time);
+    g.gain.linearRampToValueAtTime(0.28, time + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+
+    osc.connect(g);
+    g.connect(lofiFilter);
+    osc.start(time);
+    osc.stop(time + duration + 0.05);
+  }
+
+  function playLofiMelodyNote(midiNote, time, duration) {
+    if (!audioCtx || !lofiFilter) return;
+    const osc = audioCtx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(midiToFreq(midiNote), time);
+    osc.detune.setValueAtTime((Math.random() - 0.5) * 10, time);
+
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0001, time);
+    g.gain.linearRampToValueAtTime(0.095, time + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+
+    osc.connect(g);
+    g.connect(lofiFilter);
+    osc.start(time);
+    osc.stop(time + duration + 0.05);
+  }
+
+  function playSoftKick(time, level) {
+    if (!audioCtx || !lofiFilter) return;
+    const osc = audioCtx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(115, time);
+    osc.frequency.exponentialRampToValueAtTime(42, time + 0.13);
+
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(level, time);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + 0.22);
+
+    osc.connect(g);
+    g.connect(lofiFilter);
+    osc.start(time);
+    osc.stop(time + 0.24);
+  }
+
+  function playSoftSnare(time, level) {
+    if (!audioCtx || !lofiFilter || !noiseBuffer) return;
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1450;
+    filter.Q.value = 0.9;
+
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(level * 0.55, time);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + 0.13);
+
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(lofiFilter);
+    src.start(time);
+    src.stop(time + 0.15);
+  }
+
+  function playSoftHat(time, level) {
+    if (!audioCtx || !lofiFilter || !noiseBuffer) return;
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 5200;
+
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(level * 0.16, time);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + 0.045);
+
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(lofiFilter);
+    src.start(time);
+    src.stop(time + 0.055);
+  }
+
+  function updateLofiSequencer(delta) {
+    if (!audioCtx || currentTrackIndex < 0) return;
+
+    const track = LOFI_TRACKS[currentTrackIndex];
+    const eighthDuration = 60 / track.bpm / 2;
+    stepTimer -= delta;
+    if (stepTimer > 0) return;
+    stepTimer += eighthDuration;
+
+    const now = audioCtx.currentTime + 0.02;
+    const barStep = stepIndex % 8; // 8 ósemek w takcie
+    const barIndex = Math.floor(stepIndex / 8) % track.chords.length;
+
+    // Lekki swing co drugą ósemkę
+    const swingOffset = barStep % 2 === 1 ? eighthDuration * 0.14 : 0;
+    const t = now + swingOffset;
+
+    if (barStep === 0) {
+      playRhodesChord(track.chords[barIndex], t, eighthDuration * 7.6);
+      playLofiBass(track.bass[barIndex], t, eighthDuration * 3.8);
+      playSoftKick(t, track.drumLevel);
+    } else if (barStep === 2) {
+      playSoftSnare(t, track.drumLevel);
+    } else if (barStep === 3) {
+      if (Math.random() < 0.45) playSoftKick(t, track.drumLevel * 0.72);
+    } else if (barStep === 4) {
+      playLofiBass(track.bass[barIndex], t, eighthDuration * 3.4);
+      if (Math.random() < 0.65) playSoftKick(t, track.drumLevel * 0.85);
+    } else if (barStep === 6) {
+      playSoftSnare(t, track.drumLevel);
+    }
+
+    // Miękki hi-hat na ósemkach
+    if (barStep % 2 === 0 || Math.random() < 0.65) {
+      playSoftHat(t, track.drumLevel);
+    }
+
+    // Delikatna, nienachalna melodia na wybranych krokach
+    if ((barStep === 1 || barStep === 5 || barStep === 7) && Math.random() < 0.58) {
+      const note =
+        track.melody[(barIndex * 2 + (barStep > 4 ? 1 : 0)) % track.melody.length];
+      playLofiMelodyNote(note, t, eighthDuration * 2.2);
+    }
+
+    stepIndex++;
+  }
+
+  // --- Odgłosy natury (sowa, kukułka, świerszcze, żaby) zależne od miejsca na mapie ---
+  function playOwlHoot() {
+    if (!audioCtx || !ambientGain) return;
+    const now = audioCtx.currentTime + 0.05;
+    // Klasyczne wieczorne „hu... hu-huuu” z dalekiego lasu
+    const hoots = [
+      { offset: 0.0, dur: 0.28, f0: 455, f1: 430, vol: 0.16 },
+      { offset: 0.52, dur: 0.18, f0: 465, f1: 455, vol: 0.12 },
+      { offset: 0.78, dur: 0.62, f0: 450, f1: 395, vol: 0.18 },
+    ];
+    for (const h of hoots) {
+      const osc = audioCtx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(h.f0, now + h.offset);
+      osc.frequency.exponentialRampToValueAtTime(h.f1, now + h.offset + h.dur);
+
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.0001, now + h.offset);
+      g.gain.linearRampToValueAtTime(h.vol, now + h.offset + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + h.offset + h.dur);
+
+      osc.connect(g);
+      g.connect(ambientGain);
+      osc.start(now + h.offset);
+      osc.stop(now + h.offset + h.dur + 0.05);
+    }
+  }
+
+  function playCuckooCall() {
+    if (!audioCtx || !ambientGain) return;
+    const now = audioCtx.currentTime + 0.05;
+    // Dwa miękkie fletowe dźwięki oddalone o tercję małą („ku-ku!”)
+    const calls = [
+      { offset: 0.0, freq: 698, dur: 0.18, vol: 0.13 },
+      { offset: 0.28, freq: 587, dur: 0.26, vol: 0.12 },
+    ];
+    for (const c of calls) {
+      const osc = audioCtx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(c.freq, now + c.offset);
+
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.0001, now + c.offset);
+      g.gain.linearRampToValueAtTime(c.vol, now + c.offset + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + c.offset + c.dur);
+
+      osc.connect(g);
+      g.connect(ambientGain);
+      osc.start(now + c.offset);
+      osc.stop(now + c.offset + c.dur + 0.04);
+    }
+  }
+
+  function playCricketChirp() {
+    if (!audioCtx || !ambientGain) return;
+    const now = audioCtx.currentTime + 0.02;
+    const baseFreq = 4150 + Math.random() * 450;
+    const pulses = 3 + Math.floor(Math.random() * 2);
+
+    for (let p = 0; p < pulses; p++) {
+      const t = now + p * 0.055;
+      const osc = audioCtx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(baseFreq, t);
+
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.038, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
+
+      osc.connect(g);
+      g.connect(ambientGain);
+      osc.start(t);
+      osc.stop(t + 0.045);
+    }
+  }
+
+  function playFrogCroak() {
+    if (!audioCtx || !ambientGain) return;
+    const now = audioCtx.currentTime + 0.03;
+    const croaks = 2;
+    for (let c = 0; c < croaks; c++) {
+      const t = now + c * 0.24;
+      const osc = audioCtx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(145 + Math.random() * 35, t);
+      osc.frequency.exponentialRampToValueAtTime(240 + Math.random() * 40, t + 0.14);
+
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(420, t);
+      filter.Q.value = 3.5;
+
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.14, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.17);
+
+      osc.connect(filter);
+      filter.connect(g);
+      g.connect(ambientGain);
+      osc.start(t);
+      osc.stop(t + 0.19);
+    }
+  }
+
+  function updateNatureAmbient(delta, pos) {
+    if (!audioCtx || !ambientGain) return;
+
+    const altitude = pos.y;
+    const road = getRoadInfo(pos.x, pos.z);
+    const inMudValley = altitude < -0.8 || (road && road.surface === 'mud');
+    const inForest = altitude < 30;
+    const inLowMeadow = altitude < 16;
+
+    // Wiatr wzmacnia się łagodnie na wysokich graniach górskich
+    const now = audioCtx.currentTime;
+    const windLevel = 0.055 + THREE.MathUtils.clamp((altitude - 6) / 38, 0, 1) * 0.14;
+    const windFreq = 280 + THREE.MathUtils.clamp(altitude / 40, 0, 1) * 340;
+    windGain.gain.setTargetAtTime(windLevel, now, 0.4);
+    windFilter.frequency.setTargetAtTime(windFreq, now, 0.4);
+
+    // Sowa — raz na jakiś czas w głębi wieczornego lasu
+    if (inForest) {
+      owlTimer -= delta;
+      if (owlTimer <= 0) {
+        playOwlHoot();
+        owlTimer = 14 + Math.random() * 16;
+      }
+    }
+
+    // Kukułka — w lesie i na przedgórzu
+    if (altitude > -3 && altitude < 24) {
+      cuckooTimer -= delta;
+      if (cuckooTimer <= 0) {
+        playCuckooCall();
+        cuckooTimer = 18 + Math.random() * 18;
+      }
+    }
+
+    // Świerszcze — na łąkach, polanach i w niższych dolinach
+    if (inLowMeadow) {
+      cricketTimer -= delta;
+      if (cricketTimer <= 0) {
+        playCricketChirp();
+        cricketTimer = 0.75 + Math.random() * 1.65;
+      }
+    }
+
+    // Żaby — w błotnistych dolinach i niskich zagłębieniach
+    if (inMudValley) {
+      frogTimer -= delta;
+      if (frogTimer <= 0) {
+        playFrogCroak();
+        frogTimer = 1.6 + Math.random() * 2.8;
+      }
+    }
+  }
+
+  // --- Dźwięki podwozia: zawieszenie, opony, skrzypienie drewna, kamienie i błoto ---
+  function playSuspensionHit(intensity = 0.6) {
+    foleyStats.suspHits++;
+    if (!audioCtx || !foleyGain || !noiseBuffer || isMuted) return;
+    const now = audioCtx.currentTime;
+    const amp = THREE.MathUtils.clamp(intensity, 0.15, 1.0);
+
+    // Głębokie dobicie amortyzatora
+    const osc = audioCtx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(86 + amp * 24, now);
+    osc.frequency.exponentialRampToValueAtTime(36, now + 0.16);
+
+    const thumpGain = audioCtx.createGain();
+    thumpGain.gain.setValueAtTime(0.0001, now);
+    thumpGain.gain.linearRampToValueAtTime(0.32 * amp, now + 0.012);
+    thumpGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+
+    osc.connect(thumpGain);
+    thumpGain.connect(foleyGain);
+    osc.start(now);
+    osc.stop(now + 0.22);
+
+    // Hydrauliczny syk pracującego amortyzatora olejowego
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(820, now);
+    filter.frequency.exponentialRampToValueAtTime(280, now + 0.18);
+    filter.Q.value = 1.6;
+
+    const hissGain = audioCtx.createGain();
+    hissGain.gain.setValueAtTime(0.0001, now);
+    hissGain.gain.linearRampToValueAtTime(0.14 * amp, now + 0.02);
+    hissGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+
+    src.connect(filter);
+    filter.connect(hissGain);
+    hissGain.connect(foleyGain);
+    src.start(now);
+    src.stop(now + 0.21);
+  }
+
+  function playSuspensionCreak(intensity = 0.5) {
+    foleyStats.suspCreaks++;
+    if (!audioCtx || !foleyGain || isMuted) return;
+    const now = audioCtx.currentTime;
+    const amp = THREE.MathUtils.clamp(intensity, 0.15, 1.0);
+    const dur = 0.24 + Math.random() * 0.2;
+
+    // Skrzypienie starych resorów / sprężyn (efekt stick-slip przez lekkie FM)
+    const carrier = audioCtx.createOscillator();
+    carrier.type = 'sawtooth';
+    const startF = 230 + Math.random() * 110;
+    const endF = startF * (Math.random() < 0.5 ? 0.78 : 1.24);
+    carrier.frequency.setValueAtTime(startF, now);
+    carrier.frequency.exponentialRampToValueAtTime(endF, now + dur);
+
+    const mod = audioCtx.createOscillator();
+    mod.type = 'sine';
+    mod.frequency.setValueAtTime(24 + Math.random() * 14, now);
+    const modGain = audioCtx.createGain();
+    modGain.gain.setValueAtTime(28, now);
+    mod.connect(modGain);
+    modGain.connect(carrier.frequency);
+
+    const bp = audioCtx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(startF * 1.4, now);
+    bp.Q.value = 6.5;
+
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.085 * amp, now + dur * 0.35);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    carrier.connect(bp);
+    bp.connect(g);
+    g.connect(foleyGain);
+
+    mod.start(now);
+    carrier.start(now);
+    mod.stop(now + dur + 0.03);
+    carrier.stop(now + dur + 0.03);
+  }
+
+  function playTireThud(intensity = 0.6) {
+    foleyStats.tireThuds++;
+    if (!audioCtx || !foleyGain || !noiseBuffer || isMuted) return;
+    const now = audioCtx.currentTime;
+    const amp = THREE.MathUtils.clamp(intensity, 0.15, 1.0);
+
+    // Głuche, gumowe uderzenie grubej opony terenowej
+    const osc = audioCtx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(132 + Math.random() * 24, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.095);
+
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.26 * amp, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+
+    osc.connect(g);
+    g.connect(foleyGain);
+    osc.start(now);
+    osc.stop(now + 0.13);
+
+    // Krótki odgłos żwiru/ziemi pod bieżnikiem
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const lp = audioCtx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(520, now);
+
+    const ng = audioCtx.createGain();
+    ng.gain.setValueAtTime(0.16 * amp, now);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+
+    src.connect(lp);
+    lp.connect(ng);
+    ng.connect(foleyGain);
+    src.start(now);
+    src.stop(now + 0.09);
+  }
+
+  function playWoodClunk(intensity = 0.6) {
+    foleyStats.woodClunks++;
+    if (!audioCtx || !foleyGain || isMuted) return;
+    const now = audioCtx.currentTime;
+    const amp = THREE.MathUtils.clamp(intensity, 0.15, 1.0);
+
+    // Rezonansowe uderzenie koła w drewnianą kłodę lub belkę mostku (dwa mody drewna)
+    const freqs = [180 + Math.random() * 35, 315 + Math.random() * 55];
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = audioCtx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freqs[i], now);
+      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 0.84, now + 0.11);
+
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime((i === 0 ? 0.24 : 0.14) * amp, now + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+
+      osc.connect(g);
+      g.connect(foleyGain);
+      osc.start(now);
+      osc.stop(now + 0.14);
+    }
+  }
+
+  function playWoodCreak(intensity = 0.55) {
+    foleyStats.woodCreaks++;
+    if (!audioCtx || !foleyGain || isMuted) return;
+    const now = audioCtx.currentTime;
+    const amp = THREE.MathUtils.clamp(intensity, 0.15, 1.0);
+    const dur = 0.28 + Math.random() * 0.24;
+
+    // Przytulne skrzypienie starego drewna pod ciężarem terenówki (stick-slip FM)
+    const osc = audioCtx.createOscillator();
+    osc.type = 'sawtooth';
+    const f0 = 290 + Math.random() * 140;
+    osc.frequency.setValueAtTime(f0, now);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 0.68, now + dur);
+
+    const mod = audioCtx.createOscillator();
+    mod.type = 'triangle';
+    mod.frequency.setValueAtTime(18 + Math.random() * 14, now);
+    const modGain = audioCtx.createGain();
+    modGain.gain.setValueAtTime(42, now);
+    mod.connect(modGain);
+    modGain.connect(osc.frequency);
+
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(f0 * 1.5, now);
+    filter.Q.value = 5.0;
+
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.14 * amp, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(g);
+    g.connect(foleyGain);
+
+    mod.start(now);
+    osc.start(now);
+    mod.stop(now + dur + 0.03);
+    osc.stop(now + dur + 0.03);
+  }
+
+  function playRockImpact(intensity = 0.6) {
+    foleyStats.rockHits++;
+    if (!audioCtx || !foleyGain || !noiseBuffer || isMuted) return;
+    const now = audioCtx.currentTime;
+    const amp = THREE.MathUtils.clamp(intensity, 0.15, 1.0);
+
+    // Chrzęst i twarde stuknięcie o kamień / skałę
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const bp = audioCtx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(920 + Math.random() * 350, now);
+    bp.Q.value = 2.0;
+
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.24 * amp, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(foleyGain);
+    src.start(now);
+    src.stop(now + 0.12);
+
+    playTireThud(amp * 0.75);
+  }
+
+  function playMudSquelch(intensity = 0.5) {
+    foleyStats.mudSquelches++;
+    if (!audioCtx || !foleyGain || !noiseBuffer || isMuted) return;
+    const now = audioCtx.currentTime;
+    const amp = THREE.MathUtils.clamp(intensity, 0.15, 1.0);
+
+    // Wilgotne mlaskanie błota pod oponami
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const bp = audioCtx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(240, now);
+    bp.frequency.exponentialRampToValueAtTime(660, now + 0.08);
+    bp.frequency.exponentialRampToValueAtTime(270, now + 0.18);
+    bp.Q.value = 3.2;
+
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.15 * amp, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(foleyGain);
+    src.start(now);
+    src.stop(now + 0.21);
+  }
+
+  function updateVehicleFoley(delta) {
+    for (const key in foleyCooldowns) {
+      if (foleyCooldowns[key] > 0) {
+        foleyCooldowns[key] = Math.max(0, foleyCooldowns[key] - delta);
+      }
+    }
+
+    const wheels = vehicle.vehicle.wheelInfos;
+    const speed = vehicle.chassisBody.velocity.length();
+    let maxCompressionStep = 0;
+    let wheelOnWood = false;
+
+    for (let i = 0; i < wheels.length; i++) {
+      const w = wheels[i];
+      const inContact = Boolean(w.isInContact);
+      const hitBody = inContact ? w.raycastResult.body : null;
+      const hitSurface = hitBody?.userData?.surface || null;
+      const suspDelta = prevWheelSuspLen[i] - w.suspensionLength; // > 0 oznacza ściskanie sprężyny
+
+      if (inContact && hitSurface === 'wood') {
+        wheelOnWood = true;
+      }
+
+      // 1. Lądowanie koła po oderwaniu od ziemi lub nagłe mocne dobicie w przeszkodę/dół
+      const landed = !prevWheelInContact[i] && inContact;
+      const sharpHit = inContact && (suspDelta > 0.055 || w.suspensionRelativeVelocity < -2.2);
+
+      if (landed || sharpHit) {
+        const impactMag = Math.min(
+          1,
+          Math.max(
+            suspDelta * 7.5,
+            Math.abs(w.suspensionRelativeVelocity) * 0.22,
+            landed ? 0.45 : 0
+          )
+        );
+
+        if (hitSurface === 'wood' && foleyCooldowns.woodClunk <= 0) {
+          playWoodClunk(impactMag);
+          foleyCooldowns.woodClunk = 0.12;
+        } else if (hitSurface === 'rock' && foleyCooldowns.rockHit <= 0) {
+          playRockImpact(impactMag);
+          foleyCooldowns.rockHit = 0.14;
+        } else if (foleyCooldowns.tireThud <= 0 && impactMag > 0.22) {
+          playTireThud(impactMag);
+          foleyCooldowns.tireThud = 0.11;
+        }
+
+        if (impactMag > 0.35 && foleyCooldowns.suspHit <= 0) {
+          playSuspensionHit(impactMag);
+          foleyCooldowns.suspHit = 0.18;
+        }
+      }
+
+      // 2. Wjazd koła na nową kłodę, belkę mostku lub głaz (nawet przy wolnym czołganiu)
+      if (inContact && hitBody && hitBody !== prevWheelBody[i] && speed > 0.45) {
+        const hitAmp = Math.min(1, 0.35 + speed * 0.08);
+        if (hitSurface === 'wood' && foleyCooldowns.woodClunk <= 0) {
+          playWoodClunk(hitAmp);
+          foleyCooldowns.woodClunk = 0.11;
+        } else if (hitSurface === 'rock' && foleyCooldowns.rockHit <= 0) {
+          playRockImpact(hitAmp);
+          foleyCooldowns.rockHit = 0.15;
+        }
+      }
+
+      if (suspDelta > maxCompressionStep) {
+        maxCompressionStep = suspDelta;
+      }
+
+      prevWheelInContact[i] = inContact;
+      prevWheelSuspLen[i] = w.suspensionLength;
+      prevWheelSurface[i] = hitSurface;
+      prevWheelBody[i] = hitBody;
+    }
+
+    // 3. Skrzypienie drewna podczas powolnego przejazdu przez kłody i drewniane kładki
+    if (wheelOnWood && speed > 0.35 && foleyCooldowns.woodCreak <= 0) {
+      playWoodCreak(Math.min(1, 0.38 + speed * 0.06));
+      foleyCooldowns.woodCreak = 0.32 + Math.random() * 0.25;
+    }
+
+    // 4. Skrzypienie starego zawieszenia/resoru przy dużym wykrzyżu osi na wybojach
+    const frontFlex = Math.abs(wheels[0].suspensionLength - wheels[1].suspensionLength);
+    const rearFlex = Math.abs(wheels[2].suspensionLength - wheels[3].suspensionLength);
+    const maxFlex = Math.max(frontFlex, rearFlex);
+    if (
+      (maxFlex > 0.15 || maxCompressionStep > 0.035) &&
+      speed > 0.5 &&
+      foleyCooldowns.suspCreak <= 0
+    ) {
+      playSuspensionCreak(Math.min(1, maxFlex * 3.0 + maxCompressionStep * 6));
+      foleyCooldowns.suspCreak = 0.55 + Math.random() * 0.45;
+    }
+
+    // 5. Mlaskanie błota w mokrych dolinach podczas jazdy
+    const pos = vehicle.chassisMesh.position;
+    const road = getRoadInfo(pos.x, pos.z);
+    const inMud = (road && road.surface === 'mud') || pos.y < -1.5;
+    if (inMud && speed > 1.8 && vehicle.vehicle.numWheelsOnGround >= 2 && foleyCooldowns.mudSquelch <= 0) {
+      playMudSquelch(Math.min(1, 0.28 + speed * 0.06));
+      foleyCooldowns.mudSquelch = 0.42 + Math.random() * 0.35;
+    }
+  }
+
+  // Zderzenia karoserii z drzewami, głazami, balami i barierkami
+  const onChassisCollide = (event) => {
+    if (foleyCooldowns.chassisHit > 0) return;
+    const impactSpeed = Math.abs(event.contact.getImpactVelocityAlongNormal());
+    if (impactSpeed < 1.1) return;
+
+    foleyStats.chassisHits++;
+    foleyCooldowns.chassisHit = 0.18;
+    const intensity = Math.min(1, impactSpeed / 9.0);
+    const surface = event.body?.userData?.surface || null;
+
+    playSuspensionHit(intensity * 0.9);
+    if (surface === 'wood' || surface === 'tree') {
+      playWoodClunk(intensity);
+      if (foleyCooldowns.woodCreak <= 0) {
+        playWoodCreak(intensity * 0.85);
+        foleyCooldowns.woodCreak = 0.3;
+      }
+    } else if (surface === 'rock') {
+      playRockImpact(intensity);
+    } else {
+      playTireThud(intensity);
+    }
+  };
+  vehicle.chassisBody.addEventListener('collide', onChassisCollide);
+
+  // --- Aktualizacja dźwięku silnika na podstawie prędkości i obciążenia ---
+  function updateEngineSound() {
+    if (!audioCtx || !engineOscMain || !engineFilter) return;
+
+    const now = audioCtx.currentTime;
+    // Gdy auto płonie, silnik gaśnie
+    if (vehicle.isWrecked && vehicle.isWrecked()) {
+      engineGain.gain.setTargetAtTime(0.0001, now, 0.25);
+      engineNoiseGain.gain.setTargetAtTime(0.0001, now, 0.2);
+      return;
+    }
+
+    const speed = vehicle.chassisBody.velocity.length(); // m/s (0..15)
+    const inLowRange = Boolean(
+      vehicle.getCrawlerMode && vehicle.getCrawlerMode()
+    );
+    const speedNorm = Math.min(1, speed / (inLowRange ? 4.5 : 15.0));
+    const throttleActive =
+      vehicle.input.forward || vehicle.input.backward ? 1 : 0;
+
+    // W trybie 4x4 LOW (reduktor) silnik pracuje wyższym przełożeniem z głębszym pomrukiem przy małej prędkości
+    const mainFreq =
+      (inLowRange ? 50 : 44) +
+      speedNorm * (inLowRange ? 68 : 88) +
+      throttleActive * (inLowRange ? 20 : 14);
+    const subFreq = mainFreq * 0.5;
+    const cutoff =
+      (inLowRange ? 185 : 155) +
+      speedNorm * (inLowRange ? 360 : 460) +
+      throttleActive * 170;
+    const gainLevel =
+      (0.11 + speedNorm * 0.075 + throttleActive * 0.045) * engineVolume;
+    const noiseLevel = (0.025 + speedNorm * 0.095) * engineVolume;
+
+    engineOscMain.frequency.setTargetAtTime(mainFreq, now, 0.08);
+    engineOscSub.frequency.setTargetAtTime(subFreq, now, 0.08);
+    engineFilter.frequency.setTargetAtTime(cutoff, now, 0.09);
+    engineGain.gain.setTargetAtTime(gainLevel, now, 0.08);
+    engineNoiseGain.gain.setTargetAtTime(noiseLevel, now, 0.1);
+  }
+
+  // --- Sterowanie wyciszeniem (M), głośnością kanałów oraz wyborem utworu w radiu Lo-Fi ---
+  function setMuted(muted) {
+    isMuted = Boolean(muted);
+    if (masterGain && audioCtx) {
+      masterGain.gain.setTargetAtTime(
+        isMuted ? 0 : masterVolume,
+        audioCtx.currentTime,
+        0.04
+      );
+    }
+    if (onMuteChange) onMuteChange(isMuted);
+  }
+
+  function setMasterVolume(value) {
+    masterVolume = THREE.MathUtils.clamp(value, 0, 1);
+    if (masterGain && audioCtx && !isMuted) {
+      masterGain.gain.setTargetAtTime(masterVolume, audioCtx.currentTime, 0.05);
+    }
+  }
+
+  function setEngineVolume(value) {
+    engineVolume = THREE.MathUtils.clamp(value, 0, 1);
+    if (engineGain && audioCtx && engineVolume === 0) {
+      engineGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+    }
+  }
+
+  function setFoleyVolume(value) {
+    foleyVolume = THREE.MathUtils.clamp(value, 0, 1);
+    if (foleyGain && audioCtx) {
+      foleyGain.gain.setTargetAtTime(
+        0.65 * foleyVolume,
+        audioCtx.currentTime,
+        0.05
+      );
+    }
+  }
+
+  function setAmbientVolume(value) {
+    ambientVolume = THREE.MathUtils.clamp(value, 0, 1);
+    if (ambientGain && audioCtx) {
+      ambientGain.gain.setTargetAtTime(
+        0.45 * ambientVolume,
+        audioCtx.currentTime,
+        0.05
+      );
+    }
+  }
+
+  function setTrack(index) {
+    initAudio();
+    currentTrackIndex = index;
+    stepIndex = 0;
+    stepTimer = 0.05;
+
+    if (audioCtx && lofiGain && vinylGain) {
+      const now = audioCtx.currentTime;
+      if (index < 0 || index >= LOFI_TRACKS.length) {
+        currentTrackIndex = -1;
+        lofiGain.gain.setTargetAtTime(0, now, 0.12);
+        vinylGain.gain.setTargetAtTime(0, now, 0.12);
+      } else {
+        lofiGain.gain.setTargetAtTime(radioVolume * 0.42, now, 0.12);
+        vinylGain.gain.setTargetAtTime(LOFI_TRACKS[index].vinylLevel, now, 0.12);
+      }
+    }
+
+    if (onTrackChange) {
+      onTrackChange(
+        currentTrackIndex >= 0 ? LOFI_TRACKS[currentTrackIndex] : null,
+        currentTrackIndex
+      );
+    }
+  }
+
+  function setRadioVolume(value) {
+    radioVolume = THREE.MathUtils.clamp(value, 0, 1);
+    if (audioCtx && lofiGain && currentTrackIndex >= 0) {
+      lofiGain.gain.setTargetAtTime(
+        radioVolume * 0.42,
+        audioCtx.currentTime,
+        0.06
+      );
+    }
+  }
+
+  // Uruchomienie Web Audio przy pierwszej interakcji użytkownika + klawisz M (wyciszenie)
+  const onFirstGesture = () => {
+    initAudio();
+  };
+
+  const onKeyDown = (event) => {
+    initAudio();
+    if (event.code === 'KeyM' && !event.repeat) {
+      setMuted(!isMuted);
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onFirstGesture, { once: true });
+  }
+
+  function playCrashIgnition() {
+    if (!audioCtx || !foleyGain || !noiseBuffer || isMuted) return;
+    const now = audioCtx.currentTime;
+
+    const thud = audioCtx.createOscillator();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(110, now);
+    thud.frequency.exponentialRampToValueAtTime(28, now + 0.35);
+    const thudG = audioCtx.createGain();
+    thudG.gain.setValueAtTime(0.45, now);
+    thudG.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+    thud.connect(thudG);
+    thudG.connect(foleyGain);
+    thud.start(now);
+    thud.stop(now + 0.45);
+
+    const whoosh = audioCtx.createBufferSource();
+    whoosh.buffer = noiseBuffer;
+    const bp = audioCtx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(180, now + 0.04);
+    bp.frequency.exponentialRampToValueAtTime(680, now + 0.28);
+    bp.frequency.exponentialRampToValueAtTime(260, now + 0.9);
+    bp.Q.value = 1.1;
+
+    const wg = audioCtx.createGain();
+    wg.gain.setValueAtTime(0.0001, now);
+    wg.gain.linearRampToValueAtTime(0.42, now + 0.14);
+    wg.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
+
+    whoosh.connect(bp);
+    bp.connect(wg);
+    wg.connect(foleyGain);
+    whoosh.start(now);
+    whoosh.stop(now + 1.0);
+  }
+
+  function playFireCrackle() {
+    if (!audioCtx || !foleyGain || !noiseBuffer || isMuted) return;
+    const now = audioCtx.currentTime;
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const hp = audioCtx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(1900 + Math.random() * 2400, now);
+    hp.Q.value = 2.6;
+
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.09 + Math.random() * 0.1, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
+
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(foleyGain);
+    src.start(now);
+    src.stop(now + 0.055);
+  }
+
+  function updateFireAudio(delta) {
+    if (!audioCtx || !fireLoopGain) return;
+    const burning = Boolean(vehicle.isWrecked && vehicle.isWrecked());
+    const now = audioCtx.currentTime;
+    fireLoopGain.gain.setTargetAtTime(burning ? 0.24 : 0, now, 0.25);
+
+    if (burning) {
+      fireCrackleTimer -= delta;
+      if (fireCrackleTimer <= 0) {
+        playFireCrackle();
+        fireCrackleTimer = 0.07 + Math.random() * 0.22;
+      }
+    }
+  }
+
+  function update(delta) {
+    dust.update(delta, vehicle);
+    updateVehicleFoley(delta);
+
+    if (isAudioStarted && audioCtx && audioCtx.state === 'running' && !isMuted) {
+      updateEngineSound();
+      updateFireAudio(delta);
+      updateLofiSequencer(delta);
+      updateNatureAmbient(delta, vehicle.chassisMesh.position);
+    }
+  }
+
+  // Dźwięk pneumatycznego pompowania zawieszenia + zapięcia reduktora 4L (lub syk spuszczania powietrza)
+  function playAirLift(engaging) {
+    if (!audioCtx || !foleyGain || !noiseBuffer || isMuted) return;
+    const now = audioCtx.currentTime;
+
+    // 1. Mechaniczne kliknięcie / zapięcie dźwigni reduktora 4x4
+    const clunk = audioCtx.createOscillator();
+    clunk.type = 'triangle';
+    clunk.frequency.setValueAtTime(engaging ? 190 : 155, now);
+    clunk.frequency.exponentialRampToValueAtTime(68, now + 0.08);
+    const cg = audioCtx.createGain();
+    cg.gain.setValueAtTime(0.28, now);
+    cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
+    clunk.connect(cg);
+    cg.connect(foleyGain);
+    clunk.start(now);
+    clunk.stop(now + 0.11);
+
+    if (engaging) {
+      // 2. Pompowanie zawieszenia pneumatycznego (miękki dźwięk sprężarki + syk ciśnienia)
+      const pump = audioCtx.createOscillator();
+      pump.type = 'sawtooth';
+      pump.frequency.setValueAtTime(72, now + 0.06);
+      pump.frequency.linearRampToValueAtTime(108, now + 0.85);
+      const lp = audioCtx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(260, now + 0.06);
+      const pg = audioCtx.createGain();
+      pg.gain.setValueAtTime(0.0001, now + 0.05);
+      pg.gain.linearRampToValueAtTime(0.14, now + 0.16);
+      pg.gain.setValueAtTime(0.14, now + 0.72);
+      pg.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
+      pump.connect(lp);
+      lp.connect(pg);
+      pg.connect(foleyGain);
+      pump.start(now + 0.05);
+      pump.stop(now + 0.92);
+    } else {
+      // 2. Spuszczanie powietrza z poduszek (przyjemny syk „psssshh”)
+      const src = audioCtx.createBufferSource();
+      src.buffer = noiseBuffer;
+      const bp = audioCtx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2200, now + 0.04);
+      bp.frequency.exponentialRampToValueAtTime(780, now + 0.62);
+      bp.Q.value = 1.4;
+      const hg = audioCtx.createGain();
+      hg.gain.setValueAtTime(0.0001, now + 0.04);
+      hg.gain.linearRampToValueAtTime(0.22, now + 0.1);
+      hg.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
+      src.connect(bp);
+      bp.connect(hg);
+      hg.connect(foleyGain);
+      src.start(now + 0.04);
+      src.stop(now + 0.68);
+    }
+  }
+
+  // Delikatny, przytulny akord dzwoneczka/Rhodes przy płynnym zdobyciu kapliczki
+  function playCheckpointChime() {
+    if (!audioCtx || !masterGain || isMuted) return;
+    const now = audioCtx.currentTime + 0.02;
+    const notes = [64, 71, 76]; // ciepły otwarty akord E4 - B4 - E5
+    for (let i = 0; i < notes.length; i++) {
+      const t = now + i * 0.14;
+      const osc = audioCtx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(midiToFreq(notes[i]), t);
+
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.09, t + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+
+      osc.connect(g);
+      g.connect(masterGain);
+      osc.start(t);
+      osc.stop(t + 1.7);
+    }
+  }
+
+  return {
+    dust,
+    tracks: LOFI_TRACKS,
+    foleyStats,
+    update,
+    initAudio,
+    playCheckpointChime,
+    playCrashIgnition,
+    playAirLift,
+    setMuted,
+    isMuted: () => isMuted,
+    setMasterVolume,
+    getMasterVolume: () => masterVolume,
+    setEngineVolume,
+    getEngineVolume: () => engineVolume,
+    setFoleyVolume,
+    getFoleyVolume: () => foleyVolume,
+    setAmbientVolume,
+    getAmbientVolume: () => ambientVolume,
+    setTrack,
+    getTrackIndex: () => currentTrackIndex,
+    setRadioVolume,
+    getRadioVolume: () => radioVolume,
+    dispose() {
+      vehicle.chassisBody.removeEventListener('collide', onChassisCollide);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('keydown', onKeyDown);
+        window.removeEventListener('pointerdown', onFirstGesture);
+      }
+      if (audioCtx) {
+        audioCtx.close().catch(() => {});
+      }
+    },
+  };
+}

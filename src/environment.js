@@ -7,6 +7,7 @@ import {
   getCheckpointLocations,
   CHECKPOINT_CLEARANCE_RADIUS,
 } from './checkpoints.js';
+import { WATER_LEVEL, isInsideWaterBounds } from './water.js';
 
 const START_SAFE_RADIUS = 16; // strefa bezpieczeństwa wokół (0, 0) > 15 jednostek
 const TARGET_ROAD_EDGE_TREES = 420; // gęsta ściana starego lasu tuż przy drodze
@@ -224,6 +225,8 @@ export function createEnvironment({
 
     const fp = sampleFootprint(x, z, 0.85, getTerrainHeight);
     if (fp.center > 36.5 || fp.slope > 0.68) return false;
+    // Nie stawiaj drzew pod powierzchnią rzeki i rozlewisk w dolinie
+    if (isInsideWaterBounds(x, z) && fp.min < WATER_LEVEL + 0.3) return false;
 
     if (spacingGrid.isTooClose(x, z, minDistSq)) return false;
 
@@ -330,6 +333,7 @@ export function createEnvironment({
   const dummy = new THREE.Object3D();
   const tempColor = new THREE.Color();
   const treeBodies = [];
+  const treePositions = [];
 
   // Grupujemy statyczne cylindry pni drzew w przestrzenne chunki 30x30 m (compound bodies),
   // redukując liczbę ciał w SAPBroadphase z ~1280 do ~200 przy zachowaniu dokładnych koliderów pni.
@@ -392,6 +396,12 @@ export function createEnvironment({
           t.z - chunkBody.position.z
         )
       );
+      treePositions.push({
+        x: t.x,
+        y: getTerrainHeight(t.x, t.z),
+        z: t.z,
+        radius: colRadiusBottom,
+      });
     }
 
     trunkMesh.instanceMatrix.needsUpdate = true;
@@ -489,6 +499,7 @@ export function createEnvironment({
 
     const fp = sampleFootprint(x, z, 0.5, getTerrainHeight);
     if (fp.center > 33 || fp.slope > 0.6) continue;
+    if (isInsideWaterBounds(x, z) && fp.min < WATER_LEVEL + 0.25) continue;
 
     const scale = 0.75 + rand() * 0.85;
     stumps.push({
@@ -540,6 +551,7 @@ export function createEnvironment({
     const hB = getTerrainHeight(x + axX * halfL, z + axZ * halfL);
     const hMid = getTerrainHeight(x, z);
     if (hMid > 33) continue;
+    if (isInsideWaterBounds(x, z) && Math.min(hMid, hA, hB) < WATER_LEVEL + 0.2) continue;
 
     const radius = 0.22 + rand() * 0.18;
     const baseH = Math.min(hMid, (hA + hB) * 0.5);
@@ -603,5 +615,6 @@ export function createEnvironment({
     stumpCount: stumps.length,
     forestLogCount: forestLogs.length,
     treeBodies,
+    treePositions,
   };
 }

@@ -7,7 +7,7 @@ export const CHECKPOINT_CLEARANCE_RADIUS = 6.0;
 // 10 malowniczych miejsc rozmieszczonych na pagórkach, w głębi lasu i na szczytach wzdłuż wyprawy
 const CHECKPOINT_DEFS = [
   { s: 78, side: 1, name: 'Leśny Szlak' },
-  { s: 192, side: -1, name: 'Błotnista Dolina' },
+  { s: 207, side: -1, name: 'Przeprawa Rzeczna' },
   { s: 342, side: 1, name: 'Kamienisty Wąwóz' },
   { s: 505, side: -1, name: 'Podnóże Gór' },
   { s: 650, side: 1, name: 'Pierwsza Serpentyna' },

@@ -158,8 +158,12 @@ const ROAD_COLORS = {
   gravel: { base: new THREE.Color(0x9a8f7b), track: new THREE.Color(0x6c6253) },
   rock: { base: new THREE.Color(0x847e75), track: new THREE.Color(0x5c5750) },
   ridge: { base: new THREE.Color(0xa69f93), track: new THREE.Color(0x746d63) },
-  summit: { base: new THREE.Color(0xb8b4ac), track: new THREE.Color(0x8d887f) },
+  snow: { base: new THREE.Color(0xcbd5e0), track: new THREE.Color(0x91a3b8) },
+  summit: { base: new THREE.Color(0xd5dee8), track: new THREE.Color(0xa5b4c7) },
 };
+
+const COLOR_DEEP_SNOW = new THREE.Color(0xd0dae6);
+const COLOR_SNOW_SHADOW = new THREE.Color(0x8e9fb3);
 
 const _rockColor = new THREE.Color();
 const _roadColor = new THREE.Color();
@@ -209,6 +213,17 @@ function getTerrainColor(height, normalY, x, z, targetColor) {
     const palette = ROAD_COLORS[road.surface] || ROAD_COLORS.dirt;
     _roadColor.copy(palette.base).lerp(palette.track, road.wheelTrackFactor * 0.85);
     targetColor.lerp(_roadColor, road.surfaceMask * 0.94);
+  }
+
+  // Głęboka pokrywa śnieżna w północno-wschodnim masywie za Alpejskim Zakrętem (s > 1308)
+  const alpineX = smoothstep(22, 52, x);
+  const alpineZ = smoothstep(-132, -162, z);
+  const alpineH = smoothstep(24.5, 29.0, height);
+  const alpineSnowMask = alpineX * alpineZ * alpineH;
+  if (alpineSnowMask > 0.001) {
+    const slopeSnow = smoothstep(0.68, 0.92, normalY);
+    _rockColor.copy(COLOR_SNOW_SHADOW).lerp(COLOR_DEEP_SNOW, slopeSnow);
+    targetColor.lerp(_rockColor, alpineSnowMask * (road ? 0.65 : 0.92));
   }
 
   // Subtelna mikro-wariacja jasności dla bogatszej faktury terenu

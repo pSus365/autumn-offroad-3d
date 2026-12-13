@@ -5,9 +5,12 @@ import { createAtmosphere } from './atmosphere.js';
 import { createTerrain } from './terrain.js';
 import { createRoadProps, sampleRoadAtDistance } from './road.js';
 import { createEnvironment } from './environment.js';
+import { createWater } from './water.js';
+import { createAlpineSnow } from './snow.js';
 import { createCheckpoints } from './checkpoints.js';
 import { createVehicle } from './vehicle.js';
 import { createTrailer } from './trailer.js';
+import { createWinch } from './winch.js';
 import { createEffects, LOFI_TRACKS } from './effects.js';
 
 // --- Scena, kamera i renderer ---
@@ -48,12 +51,27 @@ createRoadProps({
 });
 
 // --- Jesienny las low-poly (InstancedMesh + kolidery pni) i głazy terenowe ---
-createEnvironment({
+const environment = createEnvironment({
   scene,
   world,
   groundMaterial: materials.ground,
   getTerrainHeight: terrain.getHeight,
   sampleRoadAtDistance,
+});
+
+// --- Górska przeprawa wodna (animowana tafla rzeki, opór wody, nurt i bryzgi spod kół) ---
+const water = createWater({
+  scene,
+  getTerrainHeight: terrain.getHeight,
+});
+
+// --- Alpejska strefa śniegu za Alpejskim Zakrętem (opad śniegu, ślady opon, grzęźnięcie w zaspach) ---
+const alpineSnow = createAlpineSnow({
+  scene,
+  getTerrainHeight: terrain.getHeight,
+  onBogWarning() {
+    showToast('> ZAKOPUJESZ SIĘ W ŚNIEGU! UŻYJ [G] 4x4 LIFT LUB WYCIĄGARKI [E/F]');
+  },
 });
 
 // --- Terenówka 4x4 i opcjonalna przyczepka z towarem ---
@@ -89,6 +107,7 @@ const vehicle = createVehicle({
     );
   },
   onResetUpright() {
+    if (winch) winch.detach();
     if (trailer) {
       trailer.recoverBehindVehicle();
     }
@@ -115,6 +134,9 @@ const hudElements = {
   crawlerCm: document.getElementById('hud-crawler-cm'),
   crawlerFill: document.getElementById('hud-crawler-fill'),
   btnCrawler: document.getElementById('hud-btn-crawler'),
+  winchBar: document.getElementById('hud-winch-bar'),
+  winchPrompt: document.getElementById('hud-winch-prompt'),
+  winchMeta: document.getElementById('hud-winch-meta'),
   btnMenu: document.getElementById('hud-btn-menu'),
   lampMain: document.getElementById('hud-lamp-main'),
   lampLed: document.getElementById('hud-lamp-led'),
@@ -211,6 +233,7 @@ function syncRadioUi(activeIndex, isMuted) {
 const effects = createEffects({
   scene,
   vehicle,
+  getTerrainHeight: terrain.getHeight,
   onMuteChange(muted) {
     syncRadioUi(effects.getTrackIndex(), muted);
   },
@@ -294,6 +317,26 @@ if (hudElements.btnCrawler) {
 }
 
 syncRadioUi(effects.getTrackIndex(), effects.isMuted());
+
+// --- Wyciągarka 4x4 (zaczep o drzewo lub kotwica terenowa wbijana w ziemię/skarpę) ---
+const winch = createWinch({
+  scene,
+  world,
+  vehicle,
+  treePositions: environment.treePositions,
+  getTerrainHeight: terrain.getHeight,
+  onAttach(type) {
+    effects.playWinchAttach(type === 'ground');
+    showToast(
+      type === 'ground'
+        ? '> KOTWICA TERENOWA WBITA W SKARPĘ (85% SIŁY)'
+        : '> LINA ZACZEPIONA O DRZEWO (100% SIŁY)'
+    );
+  },
+  onDetach() {
+    effects.playWinchDetach();
+  },
+});
 
 function updateCargoHud(count, total) {
   if (hudElements.cargo) {
@@ -397,6 +440,8 @@ function restartToModeSelect() {
   }
 
   removeTrailerIfPresent();
+  winch.detach();
+  alpineSnow.reset();
   vehicle.resetToStart();
   vehicle.setControlsEnabled(false);
   prevCarPosForDist.copy(vehicle.chassisMesh.position);
@@ -657,6 +702,29 @@ function updateHud(delta) {
     hudElements.crawlerFill.style.width = `${(liftPct * 100).toFixed(1)}%`;
   }
 
+  // Podpowiedź wyciągarki (drzewo / kotwica terenowa / zwijanie liny)
+  if (hudElements.winchBar) {
+    const showWinch = gamePhase === 'playing' && !vehicle.isWrecked();
+    hudElements.winchBar.classList.toggle('is-hidden', !showWinch);
+    if (showWinch) {
+      const ws = winch.getHudState();
+      hudElements.winchBar.classList.toggle('is-attached', ws.attached);
+      hudElements.winchBar.classList.toggle('is-reeling', ws.reeling);
+      hudElements.winchBar.classList.toggle(
+        'is-ground',
+        !ws.attached && ws.anchorType === 'ground'
+      );
+      if (hudElements.winchPrompt) {
+        hudElements.winchPrompt.textContent = ws.prompt;
+      }
+      if (hudElements.winchMeta) {
+        hudElements.winchMeta.textContent = ws.attached
+          ? `${ws.subLabel} · ${ws.distance} M`
+          : ws.subLabel;
+      }
+    }
+  }
+
   // Stan świateł [L] i [K]
   if (hudElements.lampMain) {
     hudElements.lampMain.classList.toggle('is-on', vehicle.getHeadlightsOn());
@@ -872,12 +940,20 @@ function animate() {
   currentLookAt.lerp(desiredLookAt, lookAlpha);
   camera.lookAt(currentLookAt);
 
-  // Aktualizacja atmosfery: kopuła nieba, cienie zachodzącego słońca i opadające jesienne liście
-  atmosphere.update(delta, vehicle.chassisMesh.position, camera.position);
-
-  // Aktualizacja kapliczek-checkpointów, efektów (audio + kurz spod kół) i HUD
+  // Aktualizacja atmosfery, wody, śniegu, wyciągarki, kapliczek, efektów (audio + kurz) i HUD
+  const activeDelta = gamePhase === 'paused' ? 0 : delta;
+  water.update(activeDelta, vehicle, trailer);
+  alpineSnow.update(activeDelta, vehicle, trailer, winch);
+  const snowState = alpineSnow.getState();
+  atmosphere.update(
+    delta,
+    vehicle.chassisMesh.position,
+    camera.position,
+    snowState.snowfallIntensity
+  );
+  winch.update();
   checkpoints.update(delta, vehicle.chassisMesh.position);
-  effects.update(delta);
+  effects.update(delta, water.getState(), winch.isReeling(), snowState);
   updateHud(delta);
 
   renderer.render(scene, camera);

@@ -181,8 +181,11 @@ function createFallingLeaves(scene, count = 420) {
 
   let elapsed = 0;
 
-  function update(delta, centerPos) {
+  function update(delta, centerPos, opacityMultiplier = 1.0) {
     elapsed += delta;
+    material.opacity = 0.88 * Math.max(0, Math.min(1, opacityMultiplier));
+    points.visible = material.opacity > 0.01;
+    if (!points.visible) return;
     const posAttr = geometry.attributes.position;
     const arr = posAttr.array;
 
@@ -268,9 +271,10 @@ export function createAtmosphere(scene) {
   const leaves = createFallingLeaves(scene, 420);
 
   /**
-   * Aktualizuje pozycję kopuły nieba, obszaru cieni słońca oraz opadających liści.
+   * Aktualizuje pozycję kopuły nieba, obszaru cieni słońca oraz opadających liści
+   * (liście płynnie zanikają, gdy gracz wjeżdża w alpejską strefę opadów śniegu).
    */
-  function update(delta, playerPos, cameraPos) {
+  function update(delta, playerPos, cameraPos, snowfallIntensity = 0) {
     // Kopuła nieba podąża za kamerą
     if (cameraPos) {
       skyMesh.position.copy(cameraPos);
@@ -286,7 +290,7 @@ export function createAtmosphere(scene) {
     sunLight.target.updateMatrixWorld();
 
     // Animacja opadających jesiennych liści wokół gracza
-    leaves.update(delta, playerPos);
+    leaves.update(delta, playerPos, 1 - snowfallIntensity);
   }
 
   return {

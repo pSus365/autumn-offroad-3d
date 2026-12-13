@@ -14,6 +14,9 @@ Zero external 3D models, zero texture files, zero audio assets — the entire wo
 - **500×500 m Procedural Mountain Wilderness & 1.47 km Trail** — High-density `300×300` (`180,000` triangles) terrain carved with a continuous 1,470 m mountain expedition road featuring muddy gullies, alternating articulation moguls, broken timber bridges, boulder labyrinths, cliffside landslides, off-camber alpine ridges, and a summit lookout.
 - **Dense Instanced Autumn Forest** — `1,280` procedural low-poly pines and autumn deciduous trees (with cylindrical physics trunk colliders) plus boulders, stumps, and forest floor logs rendered in just **7 `THREE.InstancedMesh` draw calls**.
 - **Cozy Dusk Atmosphere & Candlelit Shrines** — Custom GLSL gradient twilight sky dome, `THREE.FogExp2`, low-angle golden-hour `DirectionalLight` with vehicle-tracking shadows, falling autumn leaves (`THREE.Points`), and 10 roadside/mountain shrine checkpoints with flickering candles and campfire embers.
+- **4x4 Winch with Automatic Ground Anchor (`src/winch.js`)** — Attaches a metallic steel cable from the front bumper to the nearest forward tree (`±28°` elevation-filtered cone, `100%` pull force) or automatically drives a glowing metal earth anchor straight ahead (`85%` pull force, or force-deploy anytime with `Shift + E`) to haul out of logs, mud, and snowdrifts.
+- **Mountain River Ford Crossing (`src/water.js`)** — Custom GLSL twilight-blue flowing river shader with real depth-sampled shading, dusk sky reflections, dynamic vehicle wake ripples, hydrodynamic drag, gentle lateral stream current, wheel spray particles, and floating wooden cargo crates.
+- **Alpine Snow Summit Zone (`src/snow.js`)** — Past the final alpine hairpin, autumn leaves crossfade into wind-driven snowfall, persistent slope-aligned `InstancedMesh` tire tracks stay behind all wheels, and deep snowdrifts can bog down standard `4H` driving (recoverable via `4x4 LOW + LIFT` or the winch).
 - **Crash & Cliff-Fall Fire System** — Severe impacts or deep cliff drops ignite the engine bay with flickering firelight (`PointLight`), rising flame/smoke particle systems, crackling fire audio, and a retro CRT crash summary screen.
 - **100% Procedural Web Audio Suite** — RPM/load-driven engine synthesizer, 4 original procedural Lo-Fi radio tracks (Rhodes chords, sub bass, swung brushed drums, vinyl crackle), surface-tagged vehicle foley (suspension hits/creaks, tire thuds, timber clunks & creaks, rock knocks, mud squelches, pneumatic air-lift), and altitude/biome-aware wildlife ambient (wind, crickets, valley frogs, owl, cuckoo).
 - **Retro CRT Terminal HUD** — Phosphor-green Pip-Boy-inspired interface with checkpoint counter, shortest-arc smoothed compass arrow, digital speedometer, live pneumatic lift gauge, hover Lo-Fi radio cassette deck, and per-channel audio mixer menu.
@@ -62,6 +65,8 @@ Static physics bodies carry lightweight `userData.surface` tags (`wood`, `rock`,
 | `W` `A` `S` `D` / Arrow Keys | Drive / Steer / Reverse |
 | `Space` | Handbrake |
 | `G` (or HUD button) | Toggle **4x4 LOW + Air-Lift** crawler mode (`+28 cm`, max `15 km/h`) |
+| `E` / `Shift + E` | Attach/detach winch (forward tree or ground anchor; `Shift + E` forces ground anchor) |
+| `F` (hold) | Reel in winch cable |
 | `L` | Toggle front halogen headlights |
 | `K` | Toggle roof-rack LED flood lightbar & rear cargo work light |
 | `R` | Recover / flip vehicle (and hitched trailer) upright in place |
@@ -87,6 +92,9 @@ Static physics bodies carry lightweight `userData.surface` tags (`wood`, `rock`,
     ├── environment.js  # 1,280 instanced autumn trees, chunked trunk colliders & forest clutter
     ├── vehicle.js      # Defender 4x4 RaycastVehicle, 4L air-lift, lights & crash/cliff fire system
     ├── trailer.js      # Single-axle RaycastVehicle cargo trailer, ConeTwist hitch & 3 physics crates
+    ├── winch.js        # Front bumper winch (forward tree targeting & glowing ground earth anchor)
+    ├── water.js        # GLSL twilight river ford, hydrodynamic drag, wake ripples & floating crates
+    ├── snow.js         # Alpine snowfall, instanced tire tracks, powder spray & deep snow bogging
     ├── atmosphere.js   # GLSL twilight sky dome, FogExp2, golden-hour sun shadows & falling leaves
     ├── checkpoints.js  # 10 candlelit woodland shrines with crossfaded lights & campfire embers
     ├── effects.js      # Web Audio engine, 4-track Lo-Fi synth, vehicle foley, wildlife & wheel dust

@@ -47,11 +47,11 @@ const ROAD_WAYPOINTS = [
   { x: 92, z: -98, y: 14.2, width: 4.1, surface: 'gravel', bumps: 0.32, camber: 0.04 },
   { x: 46, z: -126, y: 18.8, width: 3.9, surface: 'gravel', bumps: 0.26, camber: -0.05 },
 
-  // 7. Finałowa alpejska wspinaczka na najwyższy szczyt
+  // 7. Finałowa alpejska wspinaczka w głębokim śniegu na najwyższy szczyt
   { x: 34, z: -168, y: 25.2, width: 4.3, surface: 'rock', bumps: 0.24, camber: -0.05 },
-  { x: 84, z: -186, y: 32.6, width: 3.7, surface: 'rock', bumps: 0.3, camber: -0.07 },
-  { x: 138, z: -182, y: 39.2, width: 3.8, surface: 'ridge', bumps: 0.28, camber: -0.05 },
-  { x: 176, z: -160, y: 42.8, width: 8.5, surface: 'summit', bumps: 0.05, camber: 0.0 },
+  { x: 84, z: -186, y: 32.6, width: 4.0, surface: 'snow', bumps: 0.34, camber: -0.06 },
+  { x: 138, z: -182, y: 39.2, width: 4.0, surface: 'snow', bumps: 0.36, camber: -0.04 },
+  { x: 176, z: -160, y: 42.8, width: 8.5, surface: 'summit', bumps: 0.08, camber: 0.0 },
 ];
 
 const SAMPLE_COUNT = 560;
@@ -699,35 +699,93 @@ export function createRoadProps({ scene, world, groundMaterial, getTerrainHeight
     });
   }
 
-  // 3. BŁOTNISTA DOLINA — WIATROŁOMY, PNIAKI I ROZWALONA PRZEPRAWA Z BALI (s ≈ 150–255 m)
+  // 3. PRZEPRAWA WODNA PRZEZ GÓRSKI POTOK (s ≈ 152–206 m) + MOSTEK Z BALI (208–244 m)
   {
-    addFallenTreeIntrusion({ s: 152, fromSide: -1, intrusion: 1.9, radius: 0.44, length: 5.5, angleOffset: 0.18 });
-    addFallenTreeIntrusion({ s: 169, fromSide: 1, intrusion: 1.85, radius: 0.44, length: 5.5, angleOffset: -0.22 });
+    // Pień przed samym wjazdem do wody
+    addFallenTreeIntrusion({
+      s: 150,
+      fromSide: -1,
+      intrusion: 1.95,
+      radius: 0.42,
+      length: 5.2,
+      angleOffset: 0.2,
+    });
 
-    // s = 185: ukośna kłoda + wystający pniak tuż za nią przy s = 197
-    const ptC = sampleRoadAtDistance(185);
+    // Wysokie drewniane pale wyznaczające bezpieczny bród przez rzekę (wystają wysoko ponad taflę wody!)
+    const fordStakeGeo = new THREE.CylinderGeometry(0.08, 0.1, 2.75, 7);
+    const fordStripeGeo = new THREE.CylinderGeometry(0.095, 0.095, 0.24, 7);
+    for (const s of [158, 172, 186, 200]) {
+      const pt = sampleRoadAtDistance(s);
+      for (const side of [-1, 1]) {
+        const sx = pt.x + pt.rightX * (side * (pt.width + 0.45));
+        const sz = pt.z + pt.rightZ * (side * (pt.width + 0.45));
+        const sy = getTerrainHeight(sx, sz);
+
+        const stakeGroup = new THREE.Group();
+        const stake = new THREE.Mesh(fordStakeGeo, weatheredWoodMat);
+        stake.position.y = 1.15;
+        stakeGroup.add(stake);
+
+        const stripe = new THREE.Mesh(fordStripeGeo, reflectorMat);
+        stripe.position.y = 2.18;
+        stakeGroup.add(stripe);
+
+        const cap = new THREE.Mesh(fordStripeGeo, whitePaintMat);
+        cap.position.y = 1.92;
+        stakeGroup.add(cap);
+
+        stakeGroup.position.set(sx, sy - 0.15, sz);
+        propsGroup.add(stakeGroup);
+      }
+    }
+
+    // Gładkie, częściowo zanurzone głazy rzeczne na bokach brodu + dryfująca kłoda do ominięcia
+    const p169 = sampleRoadAtDistance(169);
+    addGroundedBoulder({
+      x: p169.x + p169.rightX * 2.55,
+      z: p169.z + p169.rightZ * 2.55,
+      sx: 1.75,
+      sy: 2.05,
+      sz: 1.65,
+      rotY: 0.9,
+      material: darkRockMat,
+      withCollider: true,
+    });
+
+    const p182 = sampleRoadAtDistance(182);
+    addGroundedBoulder({
+      x: p182.x - p182.rightX * 2.45,
+      z: p182.z - p182.rightZ * 2.45,
+      sx: 1.85,
+      sy: 2.15,
+      sz: 1.7,
+      rotY: 2.1,
+      material: rockMat,
+      withCollider: true,
+    });
+    // Niski zanurzony kamień rzeczny na środku brodu — czuć go na zawieszeniu pod wodą!
+    addGroundedBoulder({
+      x: p182.x + p182.rightX * 0.9,
+      z: p182.z + p182.rightZ * 0.9,
+      sx: 1.35,
+      sy: 0.95,
+      sz: 1.2,
+      rotY: 1.4,
+      exposedTop: 0.34,
+      material: darkRockMat,
+      withCollider: true,
+    });
+
+    // Ukośna, częściowo zanurzona kłoda na wyjściu z wody przed drewnianym mostkiem
+    const p198 = sampleRoadAtDistance(198);
     addLogObstacle({
-      x: ptC.x,
-      z: ptC.z,
-      radius: 0.27,
-      length: 7.6,
-      yaw: Math.atan2(ptC.dirX, ptC.dirZ) + 0.36,
-      embedRatio: 0.38,
+      x: p198.x + p198.rightX * 1.4,
+      z: p198.z + p198.rightZ * 1.4,
+      radius: 0.25,
+      length: 5.0,
+      yaw: Math.atan2(p198.dirX, p198.dirZ) + 0.34,
+      embedRatio: 0.4,
       withBranches: true,
-    });
-
-    const p197 = sampleRoadAtDistance(197);
-    addRoadStump({
-      x: p197.x - p197.rightX * 0.75,
-      z: p197.z - p197.rightZ * 0.75,
-      radius: 0.48,
-      exposedHeight: 0.62,
-    });
-    addRoadStump({
-      x: p197.x + p197.rightX * 2.55,
-      z: p197.z + p197.rightZ * 2.55,
-      radius: 0.45,
-      exposedHeight: 0.72,
     });
   }
 

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { getRoadInfo } from './road.js';
+import { WATER_LEVEL, isInsideWaterBounds } from './water.js';
+import { getSnowDepthAt } from './snow.js';
 
 /**
  * 4 oryginalne, generowane proceduralnie utwory Lo-Fi (100% Web Audio API, bez praw autorskich).
@@ -152,7 +154,7 @@ function createDustTexture() {
 /**
  * System cząsteczek kurzu i jesiennych liści wylatujących spod tylnych kół przy szybszej jeździe.
  */
-function createWheelDustSystem(scene, maxParticles = 180) {
+function createWheelDustSystem(scene, getTerrainHeight, maxParticles = 180) {
   const positions = new Float32Array(maxParticles * 3);
   const colors = new Float32Array(maxParticles * 3);
   const velocities = new Float32Array(maxParticles * 3);
@@ -246,6 +248,13 @@ function createWheelDustSystem(scene, maxParticles = 180) {
           if (!wheelInfo || !wheelInfo.isInContact) continue;
 
           const wp = vehicle.wheelMeshes[wIdx].position;
+          // Pod wodą i na głębokim śniegu nie emituj suchego kurzu (zastępują go bryzgi / puch śnieżny)
+          if (isInsideWaterBounds(wp.x, wp.z) && wp.y - 0.45 < WATER_LEVEL) {
+            continue;
+          }
+          if (getTerrainHeight && getSnowDepthAt(wp.x, wp.z, getTerrainHeight) > 0.15) {
+            continue;
+          }
           const road = getRoadInfo(wp.x, wp.z);
           const isMud = (road && road.surface === 'mud') || wp.y < -1.2;
           const isLeaf = Math.random() < 0.28;
@@ -310,8 +319,14 @@ function createWheelDustSystem(scene, maxParticles = 180) {
  * - kontekstowe dźwięki natury (wiatr, świerszcze, żaby w dolinach, sowa i kukułka w lesie),
  * - efekt kurzu i jesiennych liści wylatujących spod tylnych kół.
  */
-export function createEffects({ scene, vehicle, onMuteChange, onTrackChange }) {
-  const dust = createWheelDustSystem(scene, 180);
+export function createEffects({
+  scene,
+  vehicle,
+  getTerrainHeight = null,
+  onMuteChange,
+  onTrackChange,
+}) {
+  const dust = createWheelDustSystem(scene, getTerrainHeight, 180);
 
   let audioCtx = null;
   let masterGain = null;
@@ -343,6 +358,14 @@ export function createEffects({ scene, vehicle, onMuteChange, onTrackChange }) {
   let foleyGain = null;
   let windGain = null;
   let windFilter = null;
+  let streamGain = null;
+  let streamFilter = null;
+  let splashGain = null;
+  let splashFilter = null;
+  let snowCrunchGain = null;
+  let snowCrunchFilter = null;
+  let winchOsc = null;
+  let winchMotorGain = null;
   let fireLoopGain = null;
   let fireCrackleTimer = 0.08;
   let noiseBuffer = null;
@@ -513,6 +536,66 @@ export function createEffects({ scene, vehicle, onMuteChange, onTrackChange }) {
     windFilter.connect(windGain);
     windGain.connect(ambientGain);
     windSrc.start();
+
+    // Szum górskiego potoku (rośnie płynnie przy zbliżaniu się do przeprawy wodnej)
+    const streamSrc = audioCtx.createBufferSource();
+    streamSrc.buffer = noiseBuffer;
+    streamSrc.loop = true;
+    streamFilter = audioCtx.createBiquadFilter();
+    streamFilter.type = 'bandpass';
+    streamFilter.frequency.value = 780;
+    streamFilter.Q.value = 0.85;
+    streamGain = audioCtx.createGain();
+    streamGain.gain.value = 0;
+    streamSrc.connect(streamFilter);
+    streamFilter.connect(streamGain);
+    streamGain.connect(ambientGain);
+    streamSrc.start();
+
+    // Plusk i rozbryzgi wody spod kół podczas brodzenia przez rzekę
+    const splashSrc = audioCtx.createBufferSource();
+    splashSrc.buffer = noiseBuffer;
+    splashSrc.loop = true;
+    splashFilter = audioCtx.createBiquadFilter();
+    splashFilter.type = 'bandpass';
+    splashFilter.frequency.value = 1100;
+    splashFilter.Q.value = 0.75;
+    splashGain = audioCtx.createGain();
+    splashGain.gain.value = 0;
+    splashSrc.connect(splashFilter);
+    splashFilter.connect(splashGain);
+    splashGain.connect(foleyGain);
+    splashSrc.start();
+
+    // Chrzęst śniegu pod oponami w alpejskiej strefie śniegu
+    const snowSrc = audioCtx.createBufferSource();
+    snowSrc.buffer = noiseBuffer;
+    snowSrc.loop = true;
+    snowCrunchFilter = audioCtx.createBiquadFilter();
+    snowCrunchFilter.type = 'bandpass';
+    snowCrunchFilter.frequency.value = 1850;
+    snowCrunchFilter.Q.value = 1.6;
+    snowCrunchGain = audioCtx.createGain();
+    snowCrunchGain.gain.value = 0;
+    snowSrc.connect(snowCrunchFilter);
+    snowCrunchFilter.connect(snowCrunchGain);
+    snowCrunchGain.connect(foleyGain);
+    snowSrc.start();
+
+    // Elektryczny silnik wyciągarki (aktywny podczas przytrzymania F)
+    winchOsc = audioCtx.createOscillator();
+    winchOsc.type = 'sawtooth';
+    winchOsc.frequency.value = 135;
+    const winchFilter = audioCtx.createBiquadFilter();
+    winchFilter.type = 'bandpass';
+    winchFilter.frequency.value = 520;
+    winchFilter.Q.value = 2.8;
+    winchMotorGain = audioCtx.createGain();
+    winchMotorGain.gain.value = 0;
+    winchOsc.connect(winchFilter);
+    winchFilter.connect(winchMotorGain);
+    winchMotorGain.connect(foleyGain);
+    winchOsc.start();
   }
 
   // --- Syntezator Cozy Lo-Fi (Rhodes EP, bas, miękka perkusja, melodia) ---
@@ -1433,13 +1516,125 @@ export function createEffects({ scene, vehicle, onMuteChange, onTrackChange }) {
     }
   }
 
-  function update(delta) {
+  function updateWaterAudio(waterState) {
+    if (!audioCtx || !streamGain || !splashGain || !waterState) return;
+    const now = audioCtx.currentTime;
+
+    // 1. Szum płynącego potoku w odległości do ~85 m od przeprawy wodnej
+    const proximity = Math.max(0, 1 - waterState.distanceToFord / 85);
+    const streamVol = proximity * proximity * 0.24;
+    streamGain.gain.setTargetAtTime(streamVol, now, 0.25);
+    streamFilter.frequency.setTargetAtTime(
+      620 + Math.sin(now * 0.9) * 120 + proximity * 240,
+      now,
+      0.25
+    );
+
+    // 2. Głośny, naturalny plusk wody podczas jazdy przez bród
+    const inWater = waterState.carDepth > 0.04;
+    const speedNorm = Math.min(1, waterState.carSpeedInWater / 9.0);
+    const depthNorm = Math.min(1, waterState.carDepth / 1.0);
+    const splashVol = inWater ? (0.04 + speedNorm * 0.34) * (0.4 + depthNorm * 0.6) : 0;
+    splashGain.gain.setTargetAtTime(splashVol, now, 0.12);
+    splashFilter.frequency.setTargetAtTime(
+      750 + speedNorm * 950,
+      now,
+      0.12
+    );
+  }
+
+  function playWinchAttach(isGroundAnchor) {
+    if (!audioCtx || !foleyGain || isMuted) return;
+    const now = audioCtx.currentTime;
+
+    // Metaliczny szczęk haka wyciągarki
+    const clank = audioCtx.createOscillator();
+    clank.type = 'triangle';
+    clank.frequency.setValueAtTime(isGroundAnchor ? 580 : 820, now);
+    clank.frequency.exponentialRampToValueAtTime(240, now + 0.09);
+    const cg = audioCtx.createGain();
+    cg.gain.setValueAtTime(0.26, now);
+    cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+    clank.connect(cg);
+    cg.connect(foleyGain);
+    clank.start(now);
+    clank.stop(now + 0.12);
+
+    // Przy wbijaniu kotwicy w ziemię/skarpę dodaj głębokie uderzenie kołka w grunt
+    if (isGroundAnchor) {
+      const thump = audioCtx.createOscillator();
+      thump.type = 'sine';
+      thump.frequency.setValueAtTime(135, now);
+      thump.frequency.exponentialRampToValueAtTime(42, now + 0.14);
+      const tg = audioCtx.createGain();
+      tg.gain.setValueAtTime(0.32, now);
+      tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+      thump.connect(tg);
+      tg.connect(foleyGain);
+      thump.start(now);
+      thump.stop(now + 0.17);
+    }
+  }
+
+  function playWinchDetach() {
+    if (!audioCtx || !foleyGain || isMuted) return;
+    const now = audioCtx.currentTime;
+    const click = audioCtx.createOscillator();
+    click.type = 'sine';
+    click.frequency.setValueAtTime(640, now);
+    click.frequency.exponentialRampToValueAtTime(340, now + 0.06);
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
+    click.connect(g);
+    g.connect(foleyGain);
+    click.start(now);
+    click.stop(now + 0.08);
+  }
+
+  function updateWinchAudio(isReeling) {
+    if (!audioCtx || !winchMotorGain || !winchOsc) return;
+    const now = audioCtx.currentTime;
+    winchMotorGain.gain.setTargetAtTime(isReeling ? 0.13 : 0, now, 0.06);
+    if (isReeling) {
+      winchOsc.frequency.setTargetAtTime(
+        132 + Math.sin(now * 28) * 6,
+        now,
+        0.04
+      );
+    }
+  }
+
+  function updateSnowAudio(snowState) {
+    if (!audioCtx || !snowCrunchGain || !snowCrunchFilter || !snowState) return;
+    const now = audioCtx.currentTime;
+    const inSnow = snowState.snowDepth > 0.1;
+    const spinning =
+      inSnow && (vehicle.input.forward || vehicle.input.backward);
+    const speedFactor = Math.min(1, snowState.speedInSnow / 7.5);
+    const activity = Math.max(speedFactor, spinning ? 0.35 + snowState.bogLevel * 0.45 : 0);
+
+    // Chrzęst ugniatanego śniegu pod kołami + lekkie falowanie od rzeźby bieżnika
+    const mod = 0.85 + Math.sin(now * (8 + speedFactor * 18)) * 0.15;
+    const vol = inSnow ? activity * 0.19 * mod : 0;
+    snowCrunchGain.gain.setTargetAtTime(vol, now, 0.08);
+    snowCrunchFilter.frequency.setTargetAtTime(
+      1450 + speedFactor * 900 + snowState.bogLevel * 450,
+      now,
+      0.1
+    );
+  }
+
+  function update(delta, waterState = null, isWinchReeling = false, snowState = null) {
     dust.update(delta, vehicle);
     updateVehicleFoley(delta);
 
     if (isAudioStarted && audioCtx && audioCtx.state === 'running' && !isMuted) {
       updateEngineSound();
       updateFireAudio(delta);
+      updateWaterAudio(waterState);
+      updateSnowAudio(snowState);
+      updateWinchAudio(isWinchReeling);
       updateLofiSequencer(delta);
       updateNatureAmbient(delta, vehicle.chassisMesh.position);
     }
@@ -1535,6 +1730,8 @@ export function createEffects({ scene, vehicle, onMuteChange, onTrackChange }) {
     playCheckpointChime,
     playCrashIgnition,
     playAirLift,
+    playWinchAttach,
+    playWinchDetach,
     setMuted,
     isMuted: () => isMuted,
     setMasterVolume,

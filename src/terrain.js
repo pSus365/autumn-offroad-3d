@@ -1,12 +1,26 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { getRoadInfo } from './road.js';
+import { getIceFactorAt } from './snow.js';
 
 export const TERRAIN_SIZE = 500;
 export const TERRAIN_SEGMENTS = 300; // elementSize ≈ 1.67 m (180 tys. trójkątów) — znacznie gładsze zbocza i koleiny
 
 const FLAT_RADIUS = 12;
 const BLEND_RADIUS = 32;
+
+/**
+ * Szerokie, zaśnieżone wypłaszczenie szczytowe wokół ostatniej kapliczki (s = 1462 m)
+ * i finałowego schroniska górskiego — zapewnia dużo miejsca na wjazd i zawrócenie z przyczepką.
+ */
+export const SUMMIT_PLATEAU = {
+  x: 181.5,
+  z: -156.5,
+  y: 42.65,
+  flatRadius: 23.0,
+  blendRadius: 38.0,
+  clearRadius: 24.0,
+};
 
 /**
  * Deterministyczny generator 2D gradient noise (Perlin-style) dla organicznego ukształtowania gór i dolin.
@@ -134,11 +148,25 @@ export function getTerrainHeight(x, z) {
 
   // Wyżłobienie drogi górskiej (jezdnia + koleiny + półki skalne + płynne skarpy boczne)
   const road = getRoadInfo(x, z);
+  let finalHeight = naturalHeight;
   if (road) {
-    return lerp(naturalHeight, road.targetHeight, road.roadBlend);
+    finalHeight = lerp(naturalHeight, road.targetHeight, road.roadBlend);
   }
 
-  return naturalHeight;
+  // Szerokie wypłaszczenie na szczycie góry wokół ostatniego checkpointu i schroniska (r = 23..38 m)
+  const summitDist = Math.hypot(x - SUMMIT_PLATEAU.x, z - SUMMIT_PLATEAU.z);
+  if (summitDist < SUMMIT_PLATEAU.blendRadius) {
+    const plateauBlend =
+      1.0 -
+      smoothstep(
+        SUMMIT_PLATEAU.flatRadius,
+        SUMMIT_PLATEAU.blendRadius,
+        summitDist
+      );
+    finalHeight = lerp(finalHeight, SUMMIT_PLATEAU.y, plateauBlend);
+  }
+
+  return finalHeight;
 }
 
 const COLOR_MUD = new THREE.Color(0x3f2d1f); // ciemne błoto w dolinach
@@ -164,6 +192,9 @@ const ROAD_COLORS = {
 
 const COLOR_DEEP_SNOW = new THREE.Color(0xd0dae6);
 const COLOR_SNOW_SHADOW = new THREE.Color(0x8e9fb3);
+const COLOR_ICE_GLAZE = new THREE.Color(0x88a9c4); // zamarznięta szklista nawierzchnia
+const COLOR_ICE_TRACK = new THREE.Color(0x557189); // ciemny „czarny lód” w koleinach
+const COLOR_ICE_FROST = new THREE.Color(0xc5d6e3); // oszronione skaliste pobocza
 
 const _rockColor = new THREE.Color();
 const _roadColor = new THREE.Color();
@@ -215,15 +246,35 @@ function getTerrainColor(height, normalY, x, z, targetColor) {
     targetColor.lerp(_roadColor, road.surfaceMask * 0.94);
   }
 
-  // Głęboka pokrywa śnieżna w północno-wschodnim masywie za Alpejskim Zakrętem (s > 1308)
+  // Oblodzenie i szron na Wysokiej Grani (s ≈ 852–1038) oraz przed i na Alpejskim Zakręcie (s ≈ 1228–1348)
+  const iceFactor = getIceFactorAt(x, z);
+  if (iceFactor > 0.001) {
+    const onRoad = road ? road.surfaceMask : 0;
+    const trackWeight = road ? road.wheelTrackFactor : 0;
+    _roadColor
+      .copy(COLOR_ICE_FROST)
+      .lerp(COLOR_ICE_GLAZE, onRoad)
+      .lerp(COLOR_ICE_TRACK, trackWeight * 0.85);
+    targetColor.lerp(_roadColor, iceFactor * (0.48 + onRoad * 0.34));
+  }
+
+  // Głęboka pokrywa śnieżna w północno-wschodnim masywie za Alpejskim Zakrętem (s > 1308) oraz na całym placu schroniska
   const alpineX = smoothstep(22, 52, x);
   const alpineZ = smoothstep(-132, -162, z);
   const alpineH = smoothstep(24.5, 29.0, height);
-  const alpineSnowMask = alpineX * alpineZ * alpineH;
+  const summitSnowDist = Math.hypot(x - SUMMIT_PLATEAU.x, z - SUMMIT_PLATEAU.z);
+  const summitSnowMask =
+    1.0 -
+    smoothstep(
+      SUMMIT_PLATEAU.flatRadius + 4,
+      SUMMIT_PLATEAU.blendRadius + 4,
+      summitSnowDist
+    );
+  const alpineSnowMask = Math.max(alpineX * alpineZ * alpineH, summitSnowMask);
   if (alpineSnowMask > 0.001) {
     const slopeSnow = smoothstep(0.68, 0.92, normalY);
     _rockColor.copy(COLOR_SNOW_SHADOW).lerp(COLOR_DEEP_SNOW, slopeSnow);
-    targetColor.lerp(_rockColor, alpineSnowMask * (road ? 0.65 : 0.92));
+    targetColor.lerp(_rockColor, alpineSnowMask * (road ? 0.68 : 0.94));
   }
 
   // Subtelna mikro-wariacja jasności dla bogatszej faktury terenu

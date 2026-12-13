@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as CANNON from 'cannon-es';
-import { TERRAIN_SIZE } from './terrain.js';
+import { TERRAIN_SIZE, SUMMIT_PLATEAU } from './terrain.js';
 import { getRoadInfo, ROAD_TOTAL_LENGTH } from './road.js';
 import {
   getCheckpointLocations,
   CHECKPOINT_CLEARANCE_RADIUS,
 } from './checkpoints.js';
 import { WATER_LEVEL, isInsideWaterBounds } from './water.js';
+import { CABIN_CLEARANCE } from './base.js';
 
 const START_SAFE_RADIUS = 16; // strefa bezpieczeństwa wokół (0, 0) > 15 jednostek
 const TARGET_ROAD_EDGE_TREES = 420; // gęsta ściana starego lasu tuż przy drodze
@@ -197,9 +198,24 @@ export function createEnvironment({
   const deciduous = [];
   const spacingGrid = createSpacingGrid(5);
 
-  // Strefa wolna od drzew i głazów wokół każdej kapliczki-checkpointu
+  // Strefa wolna od drzew i głazów wokół każdej kapliczki-checkpointu oraz chaty myśliwskiej
   const checkpointLocations = getCheckpointLocations();
   const cpClearanceSq = CHECKPOINT_CLEARANCE_RADIUS * CHECKPOINT_CLEARANCE_RADIUS;
+  const cabinClearanceSq = CABIN_CLEARANCE.radius * CABIN_CLEARANCE.radius;
+  const summitClearanceSq =
+    SUMMIT_PLATEAU.clearRadius * SUMMIT_PLATEAU.clearRadius;
+
+  function isInsideCabinClearance(x, z) {
+    const dx = x - CABIN_CLEARANCE.x;
+    const dz = z - CABIN_CLEARANCE.z;
+    return dx * dx + dz * dz < cabinClearanceSq;
+  }
+
+  function isInsideSummitClearance(x, z) {
+    const dx = x - SUMMIT_PLATEAU.x;
+    const dz = z - SUMMIT_PLATEAU.z;
+    return dx * dx + dz * dz < summitClearanceSq;
+  }
 
   function isInsideCheckpointClearance(x, z) {
     for (let i = 0; i < checkpointLocations.length; i++) {
@@ -213,8 +229,10 @@ export function createEnvironment({
   function tryPlaceTree(x, z, minDistSq, roadClearance) {
     if (Math.abs(x) > halfSpan || Math.abs(z) > halfSpan) return false;
 
-    // Strefa bezpieczeństwa wokół punktu startowego (0, 0)
+    // Strefa bezpieczeństwa wokół punktu startowego (0, 0), chaty myśliwskiej oraz placu schroniska szczytowego
     if (x * x + z * z < START_SAFE_RADIUS * START_SAFE_RADIUS) return false;
+    if (isInsideCabinClearance(x, z)) return false;
+    if (isInsideSummitClearance(x, z)) return false;
 
     // Nie stawiaj drzew w pobliżu kapliczek (checkpointów)
     if (isInsideCheckpointClearance(x, z)) return false;
@@ -280,6 +298,41 @@ export function createEnvironment({
 
     if (tryPlaceTree(x, z, 3.8 * 3.8, 2.2)) {
       wildPlaced++;
+    }
+  }
+
+  // --- 1C. Wieniec zaśnieżonych sosen wysokogórskich wokół placu schroniska szczytowego ---
+  {
+    let summitPinesPlaced = 0;
+    let summitAttempts = 0;
+    while (summitPinesPlaced < 26 && summitAttempts < 420) {
+      summitAttempts++;
+      const angle = rand() * Math.PI * 2;
+      const dist = SUMMIT_PLATEAU.clearRadius + 1.2 + rand() * 14.5;
+      const x = SUMMIT_PLATEAU.x + Math.cos(angle) * dist;
+      const z = SUMMIT_PLATEAU.z + Math.sin(angle) * dist;
+      if (Math.abs(x) > halfSpan || Math.abs(z) > halfSpan) continue;
+      const road = getRoadInfo(x, z);
+      if (road && road.dist < road.halfWidth + 2.8) continue;
+      if (isInsideCheckpointClearance(x, z)) continue;
+
+      const fp = sampleFootprint(x, z, 0.85, getTerrainHeight);
+      if (fp.slope > 0.78) continue;
+      if (spacingGrid.isTooClose(x, z, 3.8 * 3.8)) continue;
+
+      spacingGrid.add(x, z);
+      const scale = 0.78 + rand() * 0.72;
+      pines.push({
+        x,
+        y: fp.min - 0.55 * scale,
+        z,
+        scale,
+        rotY: rand() * Math.PI * 2,
+        leanX: (rand() - 0.5) * 0.06,
+        leanZ: (rand() - 0.5) * 0.06,
+        snowy: true,
+      });
+      summitPinesPlaced++;
     }
   }
 
@@ -361,6 +414,8 @@ export function createEnvironment({
     return body;
   }
 
+  const snowyCrownColor = new THREE.Color(0xc4d6e6);
+
   function populateTrees(list, trunkMesh, crownMesh, palette, baseTrunkRadius) {
     for (let i = 0; i < list.length; i++) {
       const t = list[i];
@@ -381,6 +436,18 @@ export function createEnvironment({
       tempColor
         .copy(palette[Math.floor(rand() * palette.length)])
         .multiplyScalar(0.84 + rand() * 0.3);
+
+      // Zaśnieżone korony drzew w strefie alpejskiej i wokół placu schroniska
+      const distSummit = Math.hypot(
+        t.x - SUMMIT_PLATEAU.x,
+        t.z - SUMMIT_PLATEAU.z
+      );
+      if (t.snowy || distSummit < 48 || (t.y > 26 && t.x > 48 && t.z < -130)) {
+        const snowTint = t.snowy
+          ? 0.58 + rand() * 0.24
+          : Math.min(0.68, Math.max(0.28, 1 - distSummit / 54));
+        tempColor.lerp(snowyCrownColor, snowTint);
+      }
       crownMesh.setColorAt(i, tempColor);
 
       // Prosty cylindryczny kolider pnia drzewa (oś Y) dodany do chunku przestrzennego
@@ -428,6 +495,8 @@ export function createEnvironment({
     const z = (rand() * 2 - 1) * halfSpan;
 
     if (x * x + z * z < START_SAFE_RADIUS * START_SAFE_RADIUS) continue;
+    if (isInsideCabinClearance(x, z)) continue;
+    if (isInsideSummitClearance(x, z)) continue;
     if (isInsideCheckpointClearance(x, z)) continue;
     const road = getRoadInfo(x, z);
     if (road && road.dist < road.halfWidth + 2.4) continue;
@@ -494,6 +563,8 @@ export function createEnvironment({
     const x = (rand() * 2 - 1) * halfSpan;
     const z = (rand() * 2 - 1) * halfSpan;
     if (x * x + z * z < START_SAFE_RADIUS * START_SAFE_RADIUS) continue;
+    if (isInsideCabinClearance(x, z)) continue;
+    if (isInsideSummitClearance(x, z)) continue;
     const road = getRoadInfo(x, z);
     if (road && road.dist < road.halfWidth + 1.5) continue;
 
@@ -539,6 +610,8 @@ export function createEnvironment({
     const x = (rand() * 2 - 1) * halfSpan;
     const z = (rand() * 2 - 1) * halfSpan;
     if (x * x + z * z < START_SAFE_RADIUS * START_SAFE_RADIUS) continue;
+    if (isInsideCabinClearance(x, z)) continue;
+    if (isInsideSummitClearance(x, z)) continue;
     const road = getRoadInfo(x, z);
     if (road && road.dist < road.halfWidth + 3.2) continue;
 

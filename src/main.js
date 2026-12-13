@@ -5,9 +5,11 @@ import { createAtmosphere } from './atmosphere.js';
 import { createTerrain } from './terrain.js';
 import { createRoadProps, sampleRoadAtDistance } from './road.js';
 import { createEnvironment } from './environment.js';
+import { createBaseCamp } from './base.js';
+import { createMountainShelter } from './shelter.js';
 import { createWater } from './water.js';
 import { createAlpineSnow } from './snow.js';
-import { createCheckpoints } from './checkpoints.js';
+import { createCheckpoints, getCheckpointLocations } from './checkpoints.js';
 import { createVehicle } from './vehicle.js';
 import { createTrailer } from './trailer.js';
 import { createWinch } from './winch.js';
@@ -59,18 +61,37 @@ const environment = createEnvironment({
   sampleRoadAtDistance,
 });
 
+// --- Leśna baza obozowa wokół punktu startowego (ognisko, pniaki, wiata z latarnią, drogowskaz) ---
+const baseCamp = createBaseCamp({
+  scene,
+  world,
+  groundMaterial: materials.ground,
+  getTerrainHeight: terrain.getHeight,
+});
+
+// --- Finałowe, mocno zaśnieżone schronisko górskie za ostatnim checkpointem (cel dostawy) ---
+const mountainShelter = createMountainShelter({
+  scene,
+  world,
+  groundMaterial: materials.ground,
+  getTerrainHeight: terrain.getHeight,
+});
+
 // --- Górska przeprawa wodna (animowana tafla rzeki, opór wody, nurt i bryzgi spod kół) ---
 const water = createWater({
   scene,
   getTerrainHeight: terrain.getHeight,
 });
 
-// --- Alpejska strefa śniegu za Alpejskim Zakrętem (opad śniegu, ślady opon, grzęźnięcie w zaspach) ---
+// --- Alpejska strefa śniegu za Alpejskim Zakrętem + oblodzenie na Wysokiej Grani i Alpejskim Zakręcie ---
 const alpineSnow = createAlpineSnow({
   scene,
   getTerrainHeight: terrain.getHeight,
   onBogWarning() {
     showToast('> ZAKOPUJESZ SIĘ W ŚNIEGU! UŻYJ [G] 4x4 LIFT LUB WYCIĄGARKI [E/F]');
+  },
+  onIceWarning(zoneLabel) {
+    showToast(`> UWAGA: OBLODZENIE (${zoneLabel}) — ŚLISKA DROGA! ZWOLNIJ LUB WŁĄCZ [G] 4x4 LOW`);
   },
 });
 
@@ -123,6 +144,12 @@ const hudElements = {
   cargoRow: document.getElementById('hud-cargo-row'),
   cargo: document.getElementById('hud-cargo'),
   compassArrow: document.getElementById('hud-compass-arrow'),
+  rollBox: document.getElementById('hud-roll-box'),
+  rollIcon: document.getElementById('hud-roll-icon'),
+  rollVal: document.getElementById('hud-roll-val'),
+  pitchBox: document.getElementById('hud-pitch-box'),
+  pitchIcon: document.getElementById('hud-pitch-icon'),
+  pitchVal: document.getElementById('hud-pitch-val'),
   targetName: document.getElementById('hud-target-name'),
   distance: document.getElementById('hud-distance'),
   timer: document.getElementById('hud-timer'),
@@ -130,6 +157,7 @@ const hudElements = {
   speed: document.getElementById('hud-speed'),
   speedBars: Array.from(document.querySelectorAll('#hud-speed-bars span')),
   speedPanel: document.getElementById('hud-speed-panel'),
+  iceAlert: document.getElementById('hud-ice-alert'),
   crawlerLabel: document.getElementById('hud-crawler-label'),
   crawlerCm: document.getElementById('hud-crawler-cm'),
   crawlerFill: document.getElementById('hud-crawler-fill'),
@@ -180,6 +208,11 @@ let maxSpeedKmh = 0;
 let toastTimer = 0;
 let smoothCompassDeg = 0;
 let compassInitialized = false;
+let smoothRollDeg = 0;
+let smoothPitchDeg = 0;
+const inclinoFwdVec = new THREE.Vector3();
+const inclinoRightVec = new THREE.Vector3();
+const inclinoUpVec = new THREE.Vector3();
 const prevCarPosForDist = vehicle.chassisMesh.position.clone();
 
 function formatTime(seconds, withTenths = false) {
@@ -430,7 +463,10 @@ function restartToModeSelect() {
   pendingWreckReason = null;
   compassInitialized = false;
 
-  if (hudElements.toast) hudElements.toast.classList.remove('is-visible');
+  if (hudElements.toast) {
+    hudElements.toast.classList.remove('is-visible');
+    hudElements.toast.textContent = '';
+  }
   if (hudElements.pauseOverlay) {
     hudElements.pauseOverlay.classList.add('is-hidden');
   }
@@ -576,12 +612,54 @@ if (hudElements.btnReplay) {
   hudElements.btnReplay.addEventListener('click', restartToModeSelect);
 }
 
+// [DEV] Tymczasowy teleport na checkpoint (Shift + 1..9, Shift + 0 dla #10)
+const DEV_CHECKPOINTS = getCheckpointLocations();
+function devTeleportToCheckpoint(index) {
+  if (gamePhase !== 'playing') return;
+  const cp = DEV_CHECKPOINTS[index];
+  if (!cp) return;
+
+  // Zresp ~22 m przed kapliczką na środku drogi, przodem w stronę trasy
+  const spawnS = Math.max(4, cp.s - 22);
+  const pt = sampleRoadAtDistance(spawnS);
+  const yaw = Math.atan2(-pt.dirX, -pt.dirZ);
+
+  winch.detach();
+  vehicle.teleportTo(pt.x, pt.z, yaw);
+  if (trailer) {
+    trailer.recoverBehindVehicle();
+  }
+  prevCarPosForDist.copy(vehicle.chassisMesh.position);
+  cameraState.yawOffset = 0;
+  cameraState.pitch = DEFAULT_PITCH;
+  computeChaseTargets(desiredCamPos, desiredLookAt);
+  camera.position.copy(desiredCamPos);
+  currentLookAt.copy(desiredLookAt);
+  camera.lookAt(currentLookAt);
+
+  showToast(`> [DEV TP] #${index + 1} ${cp.name.toUpperCase()} (S = ${Math.round(spawnS)} M)`);
+}
+
 window.addEventListener('keydown', (event) => {
   if (event.code === 'Escape' && !event.repeat) {
     if (gamePhase === 'playing') {
       openPauseMenu();
     } else if (gamePhase === 'paused') {
       resumeFromPause();
+    }
+    return;
+  }
+
+  // [DEV] Shift + 1..9 (oraz Shift + 0 dla 10. checkpointu)
+  if (event.shiftKey && !event.repeat && gamePhase === 'playing') {
+    const match = /^Digit([0-9])$/.exec(event.code);
+    if (match) {
+      const digit = Number(match[1]);
+      const cpIdx = digit === 0 ? 9 : digit - 1;
+      if (cpIdx >= 0 && cpIdx < DEV_CHECKPOINTS.length) {
+        event.preventDefault();
+        devTeleportToCheckpoint(cpIdx);
+      }
     }
   }
 });
@@ -617,11 +695,12 @@ function updateHud(delta) {
     hudElements.timer.textContent = formatTime(runTimeSeconds, false);
   }
 
-  // Wygaszanie powiadomienia o zaliczeniu kapliczki
+  // Wygaszanie powiadomienia o zaliczeniu kapliczki (czyszczenie treści od razu zwęża panel do domyślnego rozmiaru)
   if (toastTimer > 0) {
     toastTimer -= delta;
     if (toastTimer <= 0 && hudElements.toast) {
       hudElements.toast.classList.remove('is-visible');
+      hudElements.toast.textContent = '';
     }
   }
 
@@ -665,6 +744,53 @@ function updateHud(delta) {
     if (hudElements.distance) hudElements.distance.textContent = '0 M';
   }
 
+  // Przechyłomierz terenówki 4x4 (przechył boczny ROLL + nachylenie stoku PITCH)
+  const carQuat = vehicle.chassisMesh.quaternion;
+  inclinoFwdVec.set(0, 0, -1).applyQuaternion(carQuat);
+  inclinoRightVec.set(1, 0, 0).applyQuaternion(carQuat);
+  inclinoUpVec.set(0, 1, 0).applyQuaternion(carQuat);
+
+  const rawPitchDeg = THREE.MathUtils.radToDeg(
+    Math.asin(THREE.MathUtils.clamp(inclinoFwdVec.y, -1, 1))
+  );
+  const rawRollDeg = THREE.MathUtils.radToDeg(
+    Math.atan2(-inclinoRightVec.y, inclinoUpVec.y)
+  );
+  const inclinoAlpha = 1 - Math.exp(-14 * delta);
+  smoothPitchDeg = THREE.MathUtils.lerp(smoothPitchDeg, rawPitchDeg, inclinoAlpha);
+  smoothRollDeg = THREE.MathUtils.lerp(smoothRollDeg, rawRollDeg, inclinoAlpha);
+
+  const clampedRollVis = THREE.MathUtils.clamp(smoothRollDeg, -65, 65);
+  const clampedPitchVis = THREE.MathUtils.clamp(smoothPitchDeg, -65, 65);
+
+  if (hudElements.rollIcon) {
+    hudElements.rollIcon.style.transform = `rotate(${clampedRollVis.toFixed(1)}deg)`;
+  }
+  if (hudElements.rollVal) {
+    const absRoll = Math.round(Math.abs(smoothRollDeg));
+    hudElements.rollVal.textContent = `${absRoll}°`;
+  }
+  if (hudElements.rollBox) {
+    const absR = Math.abs(smoothRollDeg);
+    hudElements.rollBox.classList.toggle('is-warn', absR >= 20 && absR < 32);
+    hudElements.rollBox.classList.toggle('is-danger', absR >= 32);
+  }
+
+  if (hudElements.pitchIcon) {
+    // Maska po prawej stronie — dodatni kąt (podjazd) unosi przód w górę (obrót przeciwnie do wskazówek)
+    hudElements.pitchIcon.style.transform = `rotate(${(-clampedPitchVis).toFixed(1)}deg)`;
+  }
+  if (hudElements.pitchVal) {
+    const roundedPitch = Math.round(smoothPitchDeg);
+    hudElements.pitchVal.textContent =
+      roundedPitch > 0 ? `+${roundedPitch}°` : `${roundedPitch}°`;
+  }
+  if (hudElements.pitchBox) {
+    const absP = Math.abs(smoothPitchDeg);
+    hudElements.pitchBox.classList.toggle('is-warn', absP >= 20 && absP < 32);
+    hudElements.pitchBox.classList.toggle('is-danger', absP >= 32);
+  }
+
   // Prędkościomierz cyfrowy + pasek segmentowy
   const speedKmh = vehicle.getSpeedKmh();
   if (isRunActive && speedKmh > maxSpeedKmh) {
@@ -700,6 +826,18 @@ function updateHud(delta) {
   }
   if (hudElements.crawlerFill) {
     hudElements.crawlerFill.style.width = `${(liftPct * 100).toFixed(1)}%`;
+  }
+
+  // Stan oblodzenia drogi (Wysoka Grań / Alpejski Zakręt)
+  const snowStateNow = alpineSnow.getState();
+  const isIcy = snowStateNow.iceFactor > 0.22;
+  const isSlippingOnIce = snowStateNow.iceSlipIntensity > 0.24;
+  if (hudElements.speedPanel) {
+    hudElements.speedPanel.classList.toggle('is-icy', isIcy && !inCrawler);
+  }
+  if (hudElements.iceAlert) {
+    hudElements.iceAlert.classList.toggle('is-hidden', !isIcy);
+    hudElements.iceAlert.classList.toggle('is-slipping', isSlippingOnIce);
   }
 
   // Podpowiedź wyciągarki (drzewo / kotwica terenowa / zwijanie liny)
@@ -952,6 +1090,8 @@ function animate() {
     snowState.snowfallIntensity
   );
   winch.update();
+  baseCamp.update(delta);
+  mountainShelter.update(delta);
   checkpoints.update(delta, vehicle.chassisMesh.position);
   effects.update(delta, water.getState(), winch.isReeling(), snowState);
   updateHud(delta);

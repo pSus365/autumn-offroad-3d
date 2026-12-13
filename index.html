@@ -8,42 +8,108 @@
   <body>
     <!-- Minimalistyczny HUD w stylu zielonego terminala CRT / Fallout Pip-Boy -->
     <div id="hud" class="hud" aria-live="polite">
-      <!-- Lewy górny róg: licznik checkpointów, opcjonalny licznik towaru + kompas -->
-      <section class="crt-panel hud-top-left">
-        <div class="hud-header-row">
-          <span class="hud-label">CHECKPOINTY:</span>
-          <span id="hud-checkpoints" class="hud-value">0 / 10</span>
-        </div>
-
-        <div id="hud-cargo-row" class="hud-header-row hud-cargo-row is-hidden">
-          <span class="hud-label">TOWAR:</span>
-          <span id="hud-cargo" class="hud-value">3 / 3</span>
-        </div>
-
-        <div class="hud-compass-row">
-          <div class="compass-dial" aria-label="Kierunek do kolejnego checkpointu">
-            <svg
-              id="hud-compass-arrow"
-              class="compass-arrow"
-              viewBox="0 0 32 32"
-              width="26"
-              height="26"
-            >
-              <polygon points="16,3 25,26 16,20 7,26" />
-            </svg>
+      <!-- Lewy górny róg: licznik checkpointów + kompas oraz przechyłomierz terenówki 4x4 -->
+      <div class="top-left-dock">
+        <section class="crt-panel hud-top-left">
+          <div class="hud-header-row">
+            <span class="hud-label">CHECKPOINTY:</span>
+            <span id="hud-checkpoints" class="hud-value">0 / 10</span>
           </div>
-          <div class="compass-meta">
-            <div id="hud-target-name" class="hud-target-name">LEŚNY SZLAK</div>
-            <div class="hud-sub-row">
-              <span id="hud-distance">0 M</span>
-              <span class="hud-sep">|</span>
-              <span id="hud-timer">00:00</span>
+
+          <div id="hud-cargo-row" class="hud-header-row hud-cargo-row is-hidden">
+            <span class="hud-label">TOWAR:</span>
+            <span id="hud-cargo" class="hud-value">3 / 3</span>
+          </div>
+
+          <div class="hud-compass-row">
+            <div class="compass-dial" aria-label="Kierunek do kolejnego checkpointu">
+              <svg
+                id="hud-compass-arrow"
+                class="compass-arrow"
+                viewBox="0 0 32 32"
+                width="26"
+                height="26"
+              >
+                <polygon points="16,3 25,26 16,20 7,26" />
+              </svg>
+            </div>
+            <div class="compass-meta">
+              <div id="hud-target-name" class="hud-target-name">LEŚNY SZLAK</div>
+              <div class="hud-sub-row">
+                <span id="hud-distance">0 M</span>
+                <span class="hud-sep">|</span>
+                <span id="hud-timer">00:00</span>
+              </div>
             </div>
           </div>
-        </div>
 
-        <div id="hud-toast" class="hud-toast"></div>
-      </section>
+          <div id="hud-toast" class="hud-toast"></div>
+        </section>
+
+        <!-- Terenowy przechyłomierz (ROLL + PITCH) w stylu technicznego instrumentu CRT -->
+        <section class="crt-panel hud-inclinometer" aria-label="Przechyłomierz 4x4">
+          <div class="inclinometer-pair">
+            <!-- Przechył boczny (ROLL — sztuczny horyzont) -->
+            <div id="hud-roll-box" class="inclino-gauge">
+              <div class="inclino-dial">
+                <svg class="inclino-svg" viewBox="0 0 64 64" width="50" height="50" aria-hidden="true">
+                  <!-- Skala kątowa na obwodzie (0°, ±20°, ±40°) -->
+                  <line x1="6" y1="32" x2="12" y2="32" class="inclino-tick" />
+                  <line x1="52" y1="32" x2="58" y2="32" class="inclino-tick" />
+                  <line x1="32" y1="6" x2="32" y2="11" class="inclino-tick" />
+                  <line x1="10" y1="19" x2="14.5" y2="21.5" class="inclino-tick-dim" />
+                  <line x1="54" y1="19" x2="49.5" y2="21.5" class="inclino-tick-dim" />
+                  <line x1="10" y1="45" x2="14.5" y2="42.5" class="inclino-tick-dim" />
+                  <line x1="54" y1="45" x2="49.5" y2="42.5" class="inclino-tick-dim" />
+                  <line x1="14" y1="32" x2="50" y2="32" class="inclino-horizon" />
+                  <!-- Wskaźnik przechyłu bocznego (belka horyzontu + znacznik górny) -->
+                  <g id="hud-roll-icon" class="inclino-reticle">
+                    <line x1="12" y1="32" x2="26" y2="32" class="inclino-bar" />
+                    <line x1="38" y1="32" x2="52" y2="32" class="inclino-bar" />
+                    <line x1="12" y1="32" x2="12" y2="36" class="inclino-bar" />
+                    <line x1="52" y1="32" x2="52" y2="36" class="inclino-bar" />
+                    <circle cx="32" cy="32" r="4.2" class="inclino-hub" />
+                    <line x1="32" y1="27.8" x2="32" y2="15" class="inclino-needle" />
+                    <polygon points="32,11 29.2,16.5 34.8,16.5" class="inclino-tip" />
+                  </g>
+                </svg>
+              </div>
+              <div class="inclino-readout">
+                <span class="inclino-label">BOK</span>
+                <span id="hud-roll-val" class="inclino-deg">0°</span>
+              </div>
+            </div>
+
+            <!-- Nachylenie wzdłużne (PITCH — wektor stoku) -->
+            <div id="hud-pitch-box" class="inclino-gauge">
+              <div class="inclino-dial">
+                <svg class="inclino-svg" viewBox="0 0 64 64" width="50" height="50" aria-hidden="true">
+                  <!-- Skala kątowa na obwodzie -->
+                  <line x1="6" y1="32" x2="12" y2="32" class="inclino-tick" />
+                  <line x1="52" y1="32" x2="58" y2="32" class="inclino-tick" />
+                  <line x1="10" y1="19" x2="14.5" y2="21.5" class="inclino-tick-dim" />
+                  <line x1="54" y1="19" x2="49.5" y2="21.5" class="inclino-tick-dim" />
+                  <line x1="10" y1="45" x2="14.5" y2="42.5" class="inclino-tick-dim" />
+                  <line x1="54" y1="45" x2="49.5" y2="42.5" class="inclino-tick-dim" />
+                  <line x1="14" y1="32" x2="50" y2="32" class="inclino-horizon" />
+                  <!-- Wskaźnik nachylenia stoku (wskazówka kierunkowa z grotem w prawo) -->
+                  <g id="hud-pitch-icon" class="inclino-reticle">
+                    <line x1="14" y1="32" x2="27.8" y2="32" class="inclino-bar" />
+                    <line x1="36.2" y1="32" x2="49" y2="32" class="inclino-bar" />
+                    <line x1="14" y1="28.5" x2="14" y2="35.5" class="inclino-bar" />
+                    <circle cx="32" cy="32" r="4.2" class="inclino-hub" />
+                    <polygon points="53,32 46,28.5 47.6,32 46,35.5" class="inclino-tip" />
+                  </g>
+                </svg>
+              </div>
+              <div class="inclino-readout">
+                <span class="inclino-label">STOK</span>
+                <span id="hud-pitch-val" class="inclino-deg">0°</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
 
       <!-- Prawy górny róg: prostokąt MENU (głośność dźwięków gry) + ikonka radia Lo-Fi -->
       <div class="top-right-dock">
@@ -184,6 +250,11 @@
 
       <!-- Prawy dolny róg: prędkość, tryb 4x4 LOW + LIFT oraz stan świateł/audio -->
       <section id="hud-speed-panel" class="crt-panel hud-bottom-right">
+        <div id="hud-ice-alert" class="ice-alert-pill is-hidden" aria-live="polite">
+          <span class="ice-dot" aria-hidden="true"></span>
+          <span>❄ OBLODZENIE · ŚLISKO</span>
+        </div>
+
         <div id="hud-crawler-banner" class="crawler-banner">
           <div class="crawler-title-row">
             <span class="crawler-dot" aria-hidden="true"></span>

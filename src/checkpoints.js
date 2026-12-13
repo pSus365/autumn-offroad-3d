@@ -15,7 +15,7 @@ const CHECKPOINT_DEFS = [
   { s: 945, side: 1, name: 'Wysoka Grań' },
   { s: 1122, side: -1, name: 'Stara Kładka' },
   { s: 1308, side: 1, name: 'Alpejski Zakręt' },
-  { s: 1462, side: 0, name: 'Szczyt Góry' },
+  { s: 1462, side: 0, summitCorner: true, name: 'Szczyt Góry' },
 ];
 
 /**
@@ -25,15 +25,32 @@ const CHECKPOINT_DEFS = [
 export function getCheckpointLocations() {
   return CHECKPOINT_DEFS.map((def) => {
     const pt = sampleRoadAtDistance(def.s);
-    const lateralOffset = def.side === 0 ? 0 : def.side * (pt.width + 1.35);
-    const x = pt.x + pt.rightX * lateralOffset;
-    const z = pt.z + pt.rightZ * lateralOffset;
-    // Skieruj front kapliczki (wnękę ze świeczką) w stronę przejeżdżającego auta
-    const facingYaw =
-      def.side === 0
-        ? Math.atan2(-pt.dirX, -pt.dirZ)
-        : Math.atan2(-pt.rightX * def.side, -pt.rightZ * def.side);
+    let x;
+    let z;
+    let facingYaw;
+
+    if (def.summitCorner) {
+      // Ostatnia kapliczka na dziedzińcu przed schroniskiem:
+      // przesunięta na prawą stronę patrząc od schroniska (-right), przodem lekko po skosie do środka placu
+      const sideOffset = -6.0;
+      const forwardOffset = 1.5;
+      x = pt.x + pt.rightX * sideOffset + pt.dirX * forwardOffset;
+      z = pt.z + pt.rightZ * sideOffset + pt.dirZ * forwardOffset;
+      const faceX = pt.rightX * 0.84 - pt.dirX * 0.54;
+      const faceZ = pt.rightZ * 0.84 - pt.dirZ * 0.54;
+      facingYaw = Math.atan2(faceX, faceZ);
+    } else {
+      const lateralOffset = def.side === 0 ? 0 : def.side * (pt.width + 1.35);
+      x = pt.x + pt.rightX * lateralOffset;
+      z = pt.z + pt.rightZ * lateralOffset;
+      // Skieruj front kapliczki (wnękę ze świeczką) w stronę przejeżdżającego auta
+      facingYaw =
+        def.side === 0
+          ? Math.atan2(-pt.dirX, -pt.dirZ)
+          : Math.atan2(-pt.rightX * def.side, -pt.rightZ * def.side);
+    }
     return {
+      s: def.s,
       x,
       z,
       facingYaw,

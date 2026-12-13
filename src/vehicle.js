@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+import { getIceFactorAt } from './snow.js';
 
 const CHASSIS_MASS = 1100;
 const WHEEL_RADIUS = 0.48;
@@ -22,6 +23,8 @@ const NORMAL_STIFFNESS = 24;
 const LIFT_STIFFNESS = 28;
 const NORMAL_FRICTION_SLIP = 3.0;
 const LIFT_FRICTION_SLIP = 5.0;
+const ICE_FRICTION_SLIP_4H = 0.17; // prawdziwa gołoledź w trybie 4H (wyraźny poślizg, drift, długa droga hamowania)
+const ICE_FRICTION_SLIP_4L = 0.58; // nadal ślisko w trybie 4x4 LOW, ale ~3.4x lepsza trakcja niż 4H do ostrożnego pełzania pod górę
 const CRAWLER_ENGINE_FORCE = 3500; // potężny moment obrotowy z reduktora na strome góry
 const CRAWLER_REVERSE_FORCE = 2600;
 const CRAWLER_MAX_FORWARD_SPEED = 4.2; // ~15 km/h — wyłącznie do bardzo wolnej jazdy
@@ -385,65 +388,149 @@ function createVehicleFireSystem(scene, chassisMesh) {
 
 /**
  * Pomocnicza funkcja włączająca rzucanie i odbieranie cieni dla wszystkich siatek w grupie.
+ * Przezroczyste szyby odbierają cienie, ale ich nie rzucają, aby światło naturalnie
+ * wpadało do wnętrza kabiny.
  */
 function enableShadows(object) {
   object.traverse((child) => {
     if (child.isMesh) {
-      child.castShadow = true;
+      const mat = child.material;
+      const isTransparent = Boolean(
+        mat && (Array.isArray(mat) ? mat.some((m) => m.transparent) : mat.transparent)
+      );
+      child.castShadow = !isTransparent;
       child.receiveShadow = true;
     }
   });
 }
 
 /**
- * Buduje kanciaste nadwozie oldschoolowej terenówki 4x4 (styl Land Rover Defender / Jeep)
- * z prymitywów Three.js. Przód pojazdu skierowany jest wzdłuż osi -Z.
+ * Tworzy segment rurki (CylinderGeometry) rozpięty między punktami a i b.
  */
-function buildChassisMesh() {
+function createTubeSegment(a, b, radius, material, radialSegments = 8) {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = dir.length();
+  const geo = new THREE.CylinderGeometry(radius, radius, len, radialSegments);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.position.copy(a).add(b).multiplyScalar(0.5);
+  mesh.quaternion.setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    dir.normalize()
+  );
+  return mesh;
+}
+
+/**
+ * Buduje szczegółowe, kanciaste nadwozie oldschoolowej terenówki 4x4 (styl Land Rover Defender / Jeep)
+ * z prymitywów Three.js. Przód pojazdu skierowany jest wzdłuż osi -Z.
+ * Zachowuje niezmienione punkty mocowania świateł SpotLight, wyciągarki i haka holowniczego.
+ */
+function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
   const group = new THREE.Group();
 
+  // --- Zróżnicowana paleta materiałów ---
   const bodyMat = new THREE.MeshStandardMaterial({
-    color: 0x2c4a32, // klasyczna ciemna zieleń
-    roughness: 0.58,
-    metalness: 0.14,
+    color: bodyColor, // lekko satynowy, klasyczny lakier terenówki
+    roughness: 0.44,
+    metalness: 0.16,
   });
   const roofMat = new THREE.MeshStandardMaterial({
-    color: 0xe6e0cf, // jasny kremowy dach
-    roughness: 0.65,
+    color: 0xe6e0cf, // ciepły kremowy dach wyprawowy
+    roughness: 0.56,
     metalness: 0.08,
   });
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: 0x1e2022, // matowa czarna stal / guma
+  const rubberMat = new THREE.MeshStandardMaterial({
+    color: 0x17191b, // głęboki mat: nadkola, chlapacze, snorkel, wycieraczki
+    roughness: 0.92,
+    metalness: 0.04,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x25282c, // metaliczna stal: zderzaki, bull-bar, bagażnik, progi, osłony
+    roughness: 0.36,
+    metalness: 0.68,
+  });
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: 0xb2bac2, // szczotkowana stal / chrom: klamki, śruby, emblemat, wydech
+    roughness: 0.28,
+    metalness: 0.84,
+  });
+  const shackleMat = new THREE.MeshStandardMaterial({
+    color: 0xc4281c, // czerwień wyprawowa: szekle holownicze i kanister na paliwo
+    roughness: 0.4,
+    metalness: 0.32,
+  });
+  const interiorMat = new THREE.MeshStandardMaterial({
+    color: 0x222427, // ciemna deska rozdzielcza i kierownica
+    roughness: 0.84,
+    metalness: 0.08,
+  });
+  const seatMat = new THREE.MeshStandardMaterial({
+    color: 0x5c3e26, // oldschoolowa brązowa tapicerka foteli
     roughness: 0.78,
-    metalness: 0.3,
+    metalness: 0.04,
+  });
+  const canvasMat = new THREE.MeshStandardMaterial({
+    color: 0x7c744e, // oliwkowa zrolowana plandeka / śpiwór na bagażniku
+    roughness: 0.9,
+    metalness: 0.02,
+  });
+  const strapMat = new THREE.MeshStandardMaterial({
+    color: 0x3b2616, // skórzane / parciane pasy mocujące
+    roughness: 0.85,
+    metalness: 0.05,
+  });
+  const toolboxMat = new THREE.MeshStandardMaterial({
+    color: 0x3d4d5a, // stalowa skrzynka narzędziowa
+    roughness: 0.46,
+    metalness: 0.52,
   });
   const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x243442,
-    roughness: 0.18,
-    metalness: 0.45,
+    color: 0x1e3240, // półprzezroczyste, lekko przyciemnione szyby
+    roughness: 0.12,
+    metalness: 0.25,
+    transparent: true,
+    opacity: 0.54,
+    depthWrite: false,
+  });
+  const mirrorGlassMat = new THREE.MeshStandardMaterial({
+    color: 0xcad6e0,
+    roughness: 0.08,
+    metalness: 0.92,
   });
   const grilleMat = new THREE.MeshStandardMaterial({
-    color: 0x151718,
-    roughness: 0.85,
-    metalness: 0.25,
+    color: 0x121416,
+    roughness: 0.86,
+    metalness: 0.22,
   });
   const headlightMat = new THREE.MeshStandardMaterial({
     color: 0xfff3cc,
     emissive: 0xffdf99,
     emissiveIntensity: 1.9,
-    roughness: 0.2,
+    roughness: 0.18,
   });
   const blinkerMat = new THREE.MeshStandardMaterial({
-    color: 0xd97a16,
-    emissive: 0x994d00,
-    emissiveIntensity: 0.35,
-    roughness: 0.35,
+    color: 0xe67c14,
+    emissive: 0xb35200,
+    emissiveIntensity: 0.42,
+    roughness: 0.3,
   });
   const taillightMat = new THREE.MeshStandardMaterial({
     color: 0xd11a1a,
     emissive: 0xff1e1e,
     emissiveIntensity: 0.9,
     roughness: 0.25,
+  });
+  const fogLampMat = new THREE.MeshStandardMaterial({
+    color: 0xb81a1a,
+    emissive: 0x8f1010,
+    emissiveIntensity: 0.35,
+    roughness: 0.28,
+  });
+  const reverseLampMat = new THREE.MeshStandardMaterial({
+    color: 0xeef3f6,
+    emissive: 0xdce8f0,
+    emissiveIntensity: 0.22,
+    roughness: 0.22,
   });
   const lightbarLensMat = new THREE.MeshStandardMaterial({
     color: 0xffecc2,
@@ -452,7 +539,9 @@ function buildChassisMesh() {
     roughness: 0.2,
   });
 
-  // 1. Dolna bryła nadwozia (wanna + boki)
+  // =========================================================================
+  // 1. DOLNA BRYŁA NADWOZIA, RAMA I PROGI BOCZNE (ROCK SLIDERS)
+  // =========================================================================
   const lowerBody = new THREE.Mesh(
     new THREE.BoxGeometry(1.74, 0.58, 3.92),
     bodyMat
@@ -460,15 +549,57 @@ function buildChassisMesh() {
   lowerBody.position.set(0, 0.22, 0.04);
   group.add(lowerBody);
 
-  // Podwozie / progi boczne
+  // Delikatne przetłoczenie linii bocznej (charakterystyczny pas Defendera)
+  const beltTrimGeo = new THREE.BoxGeometry(1.77, 0.045, 3.88);
+  const beltTrim = new THREE.Mesh(beltTrimGeo, bodyMat);
+  beltTrim.position.set(0, 0.47, 0.04);
+  group.add(beltTrim);
+
+  // Rama podwozia
   const underbody = new THREE.Mesh(
-    new THREE.BoxGeometry(1.5, 0.16, 3.45),
-    trimMat
+    new THREE.BoxGeometry(1.48, 0.16, 3.48),
+    steelMat
   );
   underbody.position.set(0, -0.1, 0.04);
   group.add(underbody);
 
-  // 2. Maska i przednie błotniki
+  // Rurkowe progi boczne (rock sliders) między przednią a tylną osią
+  const sliderTubeGeo = new THREE.CylinderGeometry(0.036, 0.036, 1.72, 8);
+  sliderTubeGeo.rotateX(Math.PI / 2);
+  const sliderBracketGeo = new THREE.BoxGeometry(0.18, 0.045, 0.07);
+  for (const side of [-1, 1]) {
+    const tube = new THREE.Mesh(sliderTubeGeo, steelMat);
+    tube.position.set(side * 0.94, -0.05, 0.0);
+    group.add(tube);
+
+    // Zakończenia progów (skośne zagięcia do ramy)
+    for (const endZ of [-0.86, 0.86]) {
+      const cap = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 0.055, 0.07),
+        steelMat
+      );
+      cap.position.set(side * 0.87, -0.05, endZ);
+      group.add(cap);
+    }
+    for (const bz of [-0.52, 0.52]) {
+      const br = new THREE.Mesh(sliderBracketGeo, steelMat);
+      br.position.set(side * 0.84, -0.06, bz);
+      group.add(br);
+    }
+  }
+
+  // Końcówka rury wydechowej z tyłu po lewej stronie pod zderzakiem
+  const exhaustPipe = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.038, 0.038, 0.34, 8),
+    chromeMat
+  );
+  exhaustPipe.rotation.x = Math.PI / 2;
+  exhaustPipe.position.set(-0.56, -0.08, 2.02);
+  group.add(exhaustPipe);
+
+  // =========================================================================
+  // 2. MASKA, PRZETŁOCZENIE, WLOT POWIETRZA I BŁOTNIKI
+  // =========================================================================
   const hood = new THREE.Mesh(
     new THREE.BoxGeometry(1.18, 0.14, 1.38),
     bodyMat
@@ -476,37 +607,222 @@ function buildChassisMesh() {
   hood.position.set(0, 0.56, -1.2);
   group.add(hood);
 
-  const fenderGeo = new THREE.BoxGeometry(0.28, 0.08, 1.38);
-  const leftFrontFender = new THREE.Mesh(fenderGeo, bodyMat);
-  leftFrontFender.position.set(-0.73, 0.54, -1.2);
-  group.add(leftFrontFender);
+  // Charakterystyczne przetłoczenie na środku maski (power bulge)
+  const hoodBulge = new THREE.Mesh(
+    new THREE.BoxGeometry(0.74, 0.065, 1.12),
+    bodyMat
+  );
+  hoodBulge.position.set(0, 0.645, -1.16);
+  group.add(hoodBulge);
 
-  const rightFrontFender = new THREE.Mesh(fenderGeo, bodyMat);
-  rightFrontFender.position.set(0.73, 0.54, -1.2);
-  group.add(rightFrontFender);
-
-  // 3. Poszerzenia nadkoli
-  const flareTopGeo = new THREE.BoxGeometry(0.14, 0.1, 0.96);
-  const flarePositions = [
-    [-0.91, 0.46, FRONT_Z],
-    [0.91, 0.46, FRONT_Z],
-    [-0.91, 0.46, REAR_Z],
-    [0.91, 0.46, REAR_Z],
-  ];
-  for (const [fx, fy, fz] of flarePositions) {
-    const flare = new THREE.Mesh(flareTopGeo, trimMat);
-    flare.position.set(fx, fy, fz);
-    group.add(flare);
+  // Wlot powietrza na masce (kratka chłodzenia + ramka)
+  const scoopFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(0.46, 0.035, 0.24),
+    rubberMat
+  );
+  scoopFrame.position.set(0, 0.682, -0.82);
+  group.add(scoopFrame);
+  for (let i = 0; i < 4; i++) {
+    const slat = new THREE.Mesh(
+      new THREE.BoxGeometry(0.4, 0.02, 0.025),
+      steelMat
+    );
+    slat.position.set(0, 0.698, -0.9 + i * 0.052);
+    slat.rotation.x = -0.3;
+    group.add(slat);
   }
 
-  // 4. Kabina — przeszklenie + słupki nadwozia
-  const cabinGlass = new THREE.Mesh(
-    new THREE.BoxGeometry(1.58, 0.62, 2.32),
-    glassMat
-  );
-  cabinGlass.position.set(0, 0.82, 0.66);
-  group.add(cabinGlass);
+  // Boczne wloty wentylacyjne na podszybiu (klasyczne nawiewy pod szybą Defendera)
+  for (const vx of [-0.46, 0.46]) {
+    const cowlVent = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.06, 0.04),
+      rubberMat
+    );
+    cowlVent.position.set(vx, 0.54, -0.52);
+    group.add(cowlVent);
+  }
 
+  // Przednie błotniki + czarne nakładki antypoślizgowe (checker plate) na górze błotników
+  const fenderGeo = new THREE.BoxGeometry(0.28, 0.08, 1.38);
+  const wingPlateGeo = new THREE.BoxGeometry(0.24, 0.02, 1.12);
+  for (const side of [-1, 1]) {
+    const frontFender = new THREE.Mesh(fenderGeo, bodyMat);
+    frontFender.position.set(side * 0.73, 0.54, -1.2);
+    group.add(frontFender);
+
+    const wingPlate = new THREE.Mesh(wingPlateGeo, rubberMat);
+    wingPlate.position.set(side * 0.74, 0.585, -1.18);
+    group.add(wingPlate);
+
+    // Małe boczne kierunkowskazy na błotnikach
+    const sideRepeater = new THREE.Mesh(
+      new THREE.BoxGeometry(0.03, 0.045, 0.08),
+      blinkerMat
+    );
+    sideRepeater.position.set(side * 0.88, 0.36, -0.8);
+    group.add(sideRepeater);
+  }
+
+  // =========================================================================
+  // 3. POSZERZANE, MATOWE CZARNE NADKOLA (TRAPEZOIDALNE FENDER FLARES)
+  // =========================================================================
+  const flareTopGeo = new THREE.BoxGeometry(0.16, 0.08, 0.84);
+  const flareLegGeo = new THREE.BoxGeometry(0.16, 0.34, 0.09);
+  for (const side of [-1, 1]) {
+    for (const wz of [FRONT_Z, REAR_Z]) {
+      const archGroup = new THREE.Group();
+      archGroup.position.set(side * 0.92, 0.46, wz);
+
+      const topBar = new THREE.Mesh(flareTopGeo, rubberMat);
+      archGroup.add(topBar);
+
+      const frontLeg = new THREE.Mesh(flareLegGeo, rubberMat);
+      frontLeg.position.set(0, -0.17, -0.45);
+      frontLeg.rotation.x = 0.32;
+      archGroup.add(frontLeg);
+
+      const rearLeg = new THREE.Mesh(flareLegGeo, rubberMat);
+      rearLeg.position.set(0, -0.17, 0.45);
+      rearLeg.rotation.x = -0.32;
+      archGroup.add(rearLeg);
+
+      group.add(archGroup);
+    }
+  }
+
+  // =========================================================================
+  // 4. KABINA: WNĘTRZE (FOTELE, DESKA, KIEROWNICA) + SŁUPKI + PÓŁPRZEZROCZYSTE SZYBY
+  // =========================================================================
+  const interiorGroup = new THREE.Group();
+
+  // Podłoga kabiny i tunel środkowy
+  const cabinFloor = new THREE.Mesh(
+    new THREE.BoxGeometry(1.48, 0.06, 2.2),
+    interiorMat
+  );
+  cabinFloor.position.set(0, 0.5, 0.66);
+  interiorGroup.add(cabinFloor);
+
+  // Deska rozdzielcza + daszek zegarów po stronie kierowcy (lewa strona = -X)
+  const dashboard = new THREE.Mesh(
+    new THREE.BoxGeometry(1.46, 0.24, 0.34),
+    interiorMat
+  );
+  dashboard.position.set(0, 0.68, -0.26);
+  interiorGroup.add(dashboard);
+
+  const gaugePod = new THREE.Mesh(
+    new THREE.BoxGeometry(0.46, 0.1, 0.22),
+    interiorMat
+  );
+  gaugePod.position.set(-0.38, 0.82, -0.28);
+  interiorGroup.add(gaugePod);
+
+  // Dźwignia zmiany biegów + gałka reduktora
+  const shifterStick = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.015, 0.015, 0.26, 6),
+    steelMat
+  );
+  shifterStick.position.set(0, 0.64, 0.02);
+  shifterStick.rotation.x = 0.18;
+  interiorGroup.add(shifterStick);
+
+  const shifterKnob = new THREE.Mesh(
+    new THREE.SphereGeometry(0.035, 8, 6),
+    rubberMat
+  );
+  shifterKnob.position.set(0, 0.77, 0.04);
+  interiorGroup.add(shifterKnob);
+
+  // Kolumna i koło kierownicy (po lewej stronie)
+  const steeringGroup = new THREE.Group();
+  steeringGroup.position.set(-0.38, 0.78, -0.08);
+  steeringGroup.rotation.x = -0.35;
+
+  const steeringCol = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.026, 0.026, 0.24, 8),
+    steelMat
+  );
+  steeringCol.rotation.x = Math.PI / 2;
+  steeringCol.position.set(0, 0, -0.12);
+  steeringGroup.add(steeringCol);
+
+  const steeringRim = new THREE.Mesh(
+    new THREE.TorusGeometry(0.145, 0.018, 8, 16),
+    rubberMat
+  );
+  steeringGroup.add(steeringRim);
+
+  const steeringHub = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.036, 0.036, 0.03, 8),
+    interiorMat
+  );
+  steeringHub.rotation.x = Math.PI / 2;
+  steeringGroup.add(steeringHub);
+
+  const steeringSpokeH = new THREE.Mesh(
+    new THREE.BoxGeometry(0.28, 0.022, 0.018),
+    steelMat
+  );
+  steeringGroup.add(steeringSpokeH);
+
+  const steeringSpokeV = new THREE.Mesh(
+    new THREE.BoxGeometry(0.024, 0.14, 0.018),
+    steelMat
+  );
+  steeringSpokeV.position.set(0, -0.07, 0);
+  steeringGroup.add(steeringSpokeV);
+
+  interiorGroup.add(steeringGroup);
+
+  // Dwa przednie fotele (siedzisko + oparcie + zagłówek)
+  for (const sx of [-0.38, 0.38]) {
+    const seatGroup = new THREE.Group();
+    seatGroup.position.set(sx, 0.56, 0.28);
+
+    const cushion = new THREE.Mesh(
+      new THREE.BoxGeometry(0.46, 0.1, 0.44),
+      seatMat
+    );
+    seatGroup.add(cushion);
+
+    const backrest = new THREE.Mesh(
+      new THREE.BoxGeometry(0.44, 0.44, 0.1),
+      seatMat
+    );
+    backrest.position.set(0, 0.24, 0.18);
+    backrest.rotation.x = 0.16;
+    seatGroup.add(backrest);
+
+    const headrest = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22, 0.13, 0.09),
+      seatMat
+    );
+    headrest.position.set(0, 0.51, 0.22);
+    seatGroup.add(headrest);
+
+    interiorGroup.add(seatGroup);
+  }
+
+  // Tylna ławka / przegroda bagażowa
+  const rearBench = new THREE.Mesh(
+    new THREE.BoxGeometry(1.36, 0.12, 0.42),
+    seatMat
+  );
+  rearBench.position.set(0, 0.58, 1.06);
+  interiorGroup.add(rearBench);
+
+  const rearBenchBack = new THREE.Mesh(
+    new THREE.BoxGeometry(1.34, 0.38, 0.1),
+    seatMat
+  );
+  rearBenchBack.position.set(0, 0.8, 1.24);
+  rearBenchBack.rotation.x = 0.12;
+  interiorGroup.add(rearBenchBack);
+
+  group.add(interiorGroup);
+
+  // Słupki A, B, C i górne ramy okien
   const pillarThinGeo = new THREE.BoxGeometry(0.11, 0.66, 0.11);
   const pillarWideGeo = new THREE.BoxGeometry(0.11, 0.66, 0.16);
   const pillarCoords = [
@@ -521,6 +837,14 @@ function buildChassisMesh() {
     const pillar = new THREE.Mesh(geo, bodyMat);
     pillar.position.set(px, py, pz);
     group.add(pillar);
+  }
+
+  // Dodatkowy słupek dzielący tylne okna boczne
+  const midSidePillarGeo = new THREE.BoxGeometry(0.08, 0.62, 0.07);
+  for (const side of [-0.78, 0.78]) {
+    const midPillar = new THREE.Mesh(midSidePillarGeo, bodyMat);
+    midPillar.position.set(side, 0.83, 1.18);
+    group.add(midPillar);
   }
 
   const topSideRailGeo = new THREE.BoxGeometry(0.11, 0.08, 2.42);
@@ -543,7 +867,181 @@ function buildChassisMesh() {
   rearHeader.position.set(0, 1.12, 1.8);
   group.add(rearHeader);
 
-  // 5. Jasny dach
+  // Oddzielne półprzezroczyste szyby (przednia, boczne, tylna) — widać przez nie wnętrze kabiny
+  const windshieldGlass = new THREE.Mesh(
+    new THREE.BoxGeometry(1.46, 0.58, 0.03),
+    glassMat
+  );
+  windshieldGlass.position.set(0, 0.82, -0.48);
+  group.add(windshieldGlass);
+
+  const rearWindowGlass = new THREE.Mesh(
+    new THREE.BoxGeometry(1.46, 0.56, 0.03),
+    glassMat
+  );
+  rearWindowGlass.position.set(0, 0.82, 1.8);
+  group.add(rearWindowGlass);
+
+  const sideFrontGlassGeo = new THREE.BoxGeometry(0.03, 0.56, 0.88);
+  const sideRearGlassGeo = new THREE.BoxGeometry(0.03, 0.56, 1.12);
+  for (const side of [-1, 1]) {
+    const frontSideGlass = new THREE.Mesh(sideFrontGlassGeo, glassMat);
+    frontSideGlass.position.set(side * 0.78, 0.82, 0.02);
+    group.add(frontSideGlass);
+
+    const rearSideGlass = new THREE.Mesh(sideRearGlassGeo, glassMat);
+    rearSideGlass.position.set(side * 0.78, 0.82, 1.16);
+    group.add(rearSideGlass);
+  }
+
+  // Wycieraczki na przedniej szybie (2 ramiona + gumowe pióra)
+  for (const wx of [-0.36, 0.24]) {
+    const wiperPivot = new THREE.Group();
+    wiperPivot.position.set(wx, 0.56, -0.515);
+    wiperPivot.rotation.z = -0.24;
+
+    const arm = new THREE.Mesh(
+      new THREE.BoxGeometry(0.34, 0.018, 0.018),
+      rubberMat
+    );
+    arm.position.set(0.16, 0.04, 0);
+    wiperPivot.add(arm);
+
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.024, 0.02),
+      rubberMat
+    );
+    blade.position.set(0.22, 0.065, 0.004);
+    blade.rotation.z = 0.16;
+    wiperPivot.add(blade);
+
+    group.add(wiperPivot);
+  }
+
+  // Klamki drzwi oraz zewnętrzne zawiasy (styl klasycznego Defendera)
+  const handleBaseGeo = new THREE.BoxGeometry(0.035, 0.045, 0.16);
+  const hingeGeo = new THREE.BoxGeometry(0.035, 0.05, 0.055);
+  for (const side of [-1, 1]) {
+    // Klamka drzwi przednich
+    const frontHandle = new THREE.Mesh(handleBaseGeo, chromeMat);
+    frontHandle.position.set(side * 0.885, 0.42, 0.34);
+    group.add(frontHandle);
+
+    // Klamka drzwi tylnych
+    const rearHandle = new THREE.Mesh(handleBaseGeo, chromeMat);
+    rearHandle.position.set(side * 0.885, 0.42, 1.32);
+    group.add(rearHandle);
+
+    // Zawiasy drzwi przednich (górny i dolny)
+    for (const hy of [0.22, 0.44]) {
+      const hinge = new THREE.Mesh(hingeGeo, steelMat);
+      hinge.position.set(side * 0.88, hy, -0.44);
+      group.add(hinge);
+    }
+  }
+  // Klamka klapy tylnej (obok koła zapasowego)
+  const rearDoorHandle = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, 0.045, 0.04),
+    chromeMat
+  );
+  rearDoorHandle.position.set(-0.56, 0.42, 2.01);
+  group.add(rearDoorHandle);
+
+  // Lusterka boczne na podwójnych wysięgnikach (ramię + obudowa + tafla lustra)
+  for (const side of [-1, 1]) {
+    const mirrorGroup = new THREE.Group();
+    mirrorGroup.position.set(side * 0.86, 0.66, -0.46);
+
+    const upperArm = createTubeSegment(
+      new THREE.Vector3(0, 0.06, 0),
+      new THREE.Vector3(side * 0.18, 0.1, -0.02),
+      0.012,
+      steelMat,
+      6
+    );
+    mirrorGroup.add(upperArm);
+
+    const lowerArm = createTubeSegment(
+      new THREE.Vector3(0, -0.06, 0),
+      new THREE.Vector3(side * 0.18, -0.04, -0.02),
+      0.012,
+      steelMat,
+      6
+    );
+    mirrorGroup.add(lowerArm);
+
+    const head = new THREE.Mesh(
+      new THREE.BoxGeometry(0.065, 0.21, 0.12),
+      rubberMat
+    );
+    head.position.set(side * 0.2, 0.03, -0.02);
+    mirrorGroup.add(head);
+
+    const glassFace = new THREE.Mesh(
+      new THREE.BoxGeometry(0.052, 0.175, 0.015),
+      mirrorGlassMat
+    );
+    glassFace.position.set(side * 0.2, 0.03, 0.042);
+    mirrorGroup.add(glassFace);
+
+    group.add(mirrorGroup);
+  }
+
+  // Czarny snorkel (wlot powietrza do brodzenia) wzdłuż prawego słupka A (+X)
+  const snorkelGroup = new THREE.Group();
+  const snorkelEntry = new THREE.Mesh(
+    new THREE.BoxGeometry(0.09, 0.1, 0.26),
+    rubberMat
+  );
+  snorkelEntry.position.set(0.89, 0.45, -0.74);
+  snorkelGroup.add(snorkelEntry);
+
+  const snorkelElbow = createTubeSegment(
+    new THREE.Vector3(0.91, 0.46, -0.62),
+    new THREE.Vector3(0.88, 0.56, -0.52),
+    0.04,
+    rubberMat,
+    8
+  );
+  snorkelGroup.add(snorkelElbow);
+
+  const snorkelRiser = createTubeSegment(
+    new THREE.Vector3(0.88, 0.56, -0.52),
+    new THREE.Vector3(0.87, 1.24, -0.49),
+    0.038,
+    rubberMat,
+    8
+  );
+  snorkelGroup.add(snorkelRiser);
+
+  // Obejma mocująca snorkel do słupka A
+  const snorkelClamp = new THREE.Mesh(
+    new THREE.BoxGeometry(0.11, 0.045, 0.055),
+    steelMat
+  );
+  snorkelClamp.position.set(0.84, 0.96, -0.5);
+  snorkelGroup.add(snorkelClamp);
+
+  // Głowica wlotowa (ram-air scoop skierowany w przód)
+  const snorkelHead = new THREE.Mesh(
+    new THREE.BoxGeometry(0.11, 0.14, 0.15),
+    rubberMat
+  );
+  snorkelHead.position.set(0.87, 1.29, -0.51);
+  snorkelGroup.add(snorkelHead);
+
+  const snorkelMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.085, 0.1, 0.02),
+    grilleMat
+  );
+  snorkelMesh.position.set(0.87, 1.29, -0.585);
+  snorkelGroup.add(snorkelMesh);
+
+  group.add(snorkelGroup);
+
+  // =========================================================================
+  // 5. JASNY KREMOWY DACH Z RYNENKAMI
+  // =========================================================================
   const roofMain = new THREE.Mesh(
     new THREE.BoxGeometry(1.74, 0.12, 2.48),
     roofMat
@@ -558,74 +1056,228 @@ function buildChassisMesh() {
   roofCrown.position.set(0, 1.28, 0.66);
   group.add(roofCrown);
 
-  // 6. Bagażnik dachowy
+  // =========================================================================
+  // 6. RURKOWY BAGAŻNIK DACHOWY (EXPEDITION RACK) + AKCESORIA + 4 HALOGENY
+  // =========================================================================
   const rackGroup = new THREE.Group();
   const rackY = 1.42;
   const rackLength = 2.16;
   const rackWidth = 1.48;
   const rackCenterZ = 0.68;
+  const halfW = rackWidth / 2;
+  const halfL = rackLength / 2;
+  const tubeR = 0.022;
 
-  const footGeo = new THREE.BoxGeometry(0.06, 0.14, 0.08);
-  for (const fx of [-rackWidth / 2, rackWidth / 2]) {
-    for (const fz of [-0.85, 0, 0.85]) {
-      const foot = new THREE.Mesh(footGeo, trimMat);
+  // Łapy mocujące do rynienek dachu
+  const footGeo = new THREE.BoxGeometry(0.055, 0.15, 0.08);
+  for (const fx of [-halfW, halfW]) {
+    for (const fz of [-0.88, 0, 0.88]) {
+      const foot = new THREE.Mesh(footGeo, steelMat);
       foot.position.set(fx, 1.34, rackCenterZ + fz);
       rackGroup.add(foot);
     }
   }
 
-  const sideBarGeo = new THREE.BoxGeometry(0.05, 0.05, rackLength);
-  for (const sx of [-rackWidth / 2, rackWidth / 2]) {
-    const lowerRail = new THREE.Mesh(sideBarGeo, trimMat);
-    lowerRail.position.set(sx, rackY - 0.02, rackCenterZ);
-    rackGroup.add(lowerRail);
-
-    const upperRail = new THREE.Mesh(sideBarGeo, trimMat);
-    upperRail.position.set(sx, rackY + 0.1, rackCenterZ);
-    rackGroup.add(upperRail);
+  // Rurkowe poręcze wzdłużne (dolne i górne)
+  for (const sx of [-halfW, halfW]) {
+    rackGroup.add(
+      createTubeSegment(
+        new THREE.Vector3(sx, rackY - 0.02, rackCenterZ - halfL),
+        new THREE.Vector3(sx, rackY - 0.02, rackCenterZ + halfL),
+        tubeR,
+        steelMat
+      )
+    );
+    rackGroup.add(
+      createTubeSegment(
+        new THREE.Vector3(sx, rackY + 0.1, rackCenterZ - halfL),
+        new THREE.Vector3(sx, rackY + 0.1, rackCenterZ + halfL),
+        tubeR,
+        steelMat
+      )
+    );
   }
 
-  const crossBarGeo = new THREE.BoxGeometry(rackWidth + 0.05, 0.045, 0.045);
-  for (const cz of [-rackLength / 2, rackLength / 2]) {
-    const endUpper = new THREE.Mesh(crossBarGeo, trimMat);
-    endUpper.position.set(0, rackY + 0.1, rackCenterZ + cz);
-    rackGroup.add(endUpper);
+  // Rurkowe poprzeczki przednia/tylna górne oraz 6 poprzeczek podłogi bagażnika
+  for (const cz of [-halfL, halfL]) {
+    rackGroup.add(
+      createTubeSegment(
+        new THREE.Vector3(-halfW, rackY + 0.1, rackCenterZ + cz),
+        new THREE.Vector3(halfW, rackY + 0.1, rackCenterZ + cz),
+        tubeR,
+        steelMat
+      )
+    );
   }
-
   for (let i = 0; i < 6; i++) {
-    const t = i / 5;
-    const cz = rackCenterZ - rackLength / 2 + t * rackLength;
-    const crossBar = new THREE.Mesh(crossBarGeo, trimMat);
-    crossBar.position.set(0, rackY - 0.02, cz);
-    rackGroup.add(crossBar);
+    const cz = rackCenterZ - halfL + (i / 5) * rackLength;
+    rackGroup.add(
+      createTubeSegment(
+        new THREE.Vector3(-halfW, rackY - 0.02, cz),
+        new THREE.Vector3(halfW, rackY - 0.02, cz),
+        tubeR * 0.88,
+        steelMat
+      )
+    );
   }
 
-  const rackPostGeo = new THREE.BoxGeometry(0.045, 0.14, 0.045);
-  for (const px of [-rackWidth / 2, rackWidth / 2]) {
-    for (const pz of [-rackLength / 2, rackLength / 2]) {
-      const post = new THREE.Mesh(rackPostGeo, trimMat);
-      post.position.set(px, rackY + 0.04, rackCenterZ + pz);
-      rackGroup.add(post);
+  // Słupki narożne i środkowe kosza
+  for (const px of [-halfW, halfW]) {
+    for (const pz of [-halfL, 0, halfL]) {
+      rackGroup.add(
+        createTubeSegment(
+          new THREE.Vector3(px, rackY - 0.02, rackCenterZ + pz),
+          new THREE.Vector3(px, rackY + 0.1, rackCenterZ + pz),
+          tubeR * 0.9,
+          steelMat
+        )
+      );
     }
+  }
+
+  // --- Akcesoria wyprawowe na bagażniku dachowym ---
+  // 1) Czerwony kanister na paliwo (jerrycan) przymocowany po lewej z tyłu
+  const jerryGroup = new THREE.Group();
+  jerryGroup.position.set(-0.46, rackY + 0.09, rackCenterZ + 0.62);
+  jerryGroup.rotation.y = 0.06;
+
+  const jerryBody = new THREE.Mesh(
+    new THREE.BoxGeometry(0.34, 0.16, 0.46),
+    shackleMat
+  );
+  jerryGroup.add(jerryBody);
+
+  const jerryRib = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.175, 0.3),
+    shackleMat
+  );
+  jerryGroup.add(jerryRib);
+
+  const jerryCap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.032, 0.032, 0.06, 8),
+    steelMat
+  );
+  jerryCap.rotation.x = Math.PI / 2;
+  jerryCap.position.set(0.08, 0.03, -0.25);
+  jerryGroup.add(jerryCap);
+
+  const jerryHandle = new THREE.Mesh(
+    new THREE.BoxGeometry(0.2, 0.03, 0.05),
+    shackleMat
+  );
+  jerryHandle.position.set(-0.04, 0.04, -0.245);
+  jerryGroup.add(jerryHandle);
+
+  for (const sz of [-0.1, 0.1]) {
+    const strap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.18, 0.035),
+      strapMat
+    );
+    strap.position.set(0, 0, sz);
+    jerryGroup.add(strap);
+  }
+  rackGroup.add(jerryGroup);
+
+  // 2) Zrolowana plandeka / śpiwór po prawej stronie bagażnika
+  const tarpGroup = new THREE.Group();
+  tarpGroup.position.set(0.45, rackY + 0.1, rackCenterZ + 0.25);
+
+  const tarpRoll = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.115, 0.115, 1.06, 10),
+    canvasMat
+  );
+  tarpRoll.rotation.x = Math.PI / 2;
+  tarpGroup.add(tarpRoll);
+
+  for (const rz of [-0.32, 0.32]) {
+    const ringStrap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.123, 0.123, 0.045, 10),
+      strapMat
+    );
+    ringStrap.rotation.x = Math.PI / 2;
+    ringStrap.position.set(0, 0, rz);
+    tarpGroup.add(ringStrap);
+  }
+  rackGroup.add(tarpGroup);
+
+  // 3) Metalowa skrzynka narzędziowa z zatrzaskami i uchwytem po lewej z przodu
+  const boxGroup = new THREE.Group();
+  boxGroup.position.set(-0.34, rackY + 0.1, rackCenterZ - 0.34);
+
+  const boxBase = new THREE.Mesh(
+    new THREE.BoxGeometry(0.56, 0.2, 0.38),
+    toolboxMat
+  );
+  boxGroup.add(boxBase);
+
+  const boxLid = new THREE.Mesh(
+    new THREE.BoxGeometry(0.59, 0.045, 0.41),
+    toolboxMat
+  );
+  boxLid.position.set(0, 0.1, 0);
+  boxGroup.add(boxLid);
+
+  for (const lx of [-0.18, 0.18]) {
+    const latch = new THREE.Mesh(
+      new THREE.BoxGeometry(0.04, 0.06, 0.025),
+      chromeMat
+    );
+    latch.position.set(lx, 0.07, -0.205);
+    boxGroup.add(latch);
+  }
+  const boxHandle = new THREE.Mesh(
+    new THREE.BoxGeometry(0.16, 0.03, 0.03),
+    steelMat
+  );
+  boxHandle.position.set(0, 0.135, 0);
+  boxGroup.add(boxHandle);
+  rackGroup.add(boxGroup);
+
+  // 4) Listwa z 4 okrągłymi halogenami wyprawowymi z przodu bagażnika
+  // (dzielą headlightMat — zapalają się razem z głównymi światłami pod klawiszem L)
+  const haloBarZ = rackCenterZ - halfL - 0.08;
+  const haloBarY = rackY + 0.04;
+  const haloHousingGeo = new THREE.CylinderGeometry(0.082, 0.072, 0.085, 10);
+  haloHousingGeo.rotateX(Math.PI / 2);
+  const haloLensGeo = new THREE.CylinderGeometry(0.068, 0.068, 0.02, 10);
+  haloLensGeo.rotateX(Math.PI / 2);
+
+  for (const hx of [-0.48, -0.17, 0.17, 0.48]) {
+    const pod = new THREE.Mesh(haloHousingGeo, steelMat);
+    pod.position.set(hx, haloBarY, haloBarZ);
+    rackGroup.add(pod);
+
+    const lens = new THREE.Mesh(haloLensGeo, headlightMat);
+    lens.position.set(hx, haloBarY, haloBarZ - 0.042);
+    rackGroup.add(lens);
+
+    const stalk = new THREE.Mesh(
+      new THREE.BoxGeometry(0.032, 0.06, 0.06),
+      steelMat
+    );
+    stalk.position.set(hx, haloBarY - 0.055, haloBarZ + 0.04);
+    rackGroup.add(stalk);
   }
 
   group.add(rackGroup);
 
-  // 6B. Wyprawowy pasek LED (lightbar) zamontowany z przodu bagażnika dachowego (klawisz K)
+  // =========================================================================
+  // 6B. WYPRAWOWY PASEK LED (LIGHTBAR) — NIEZMIENIONE POZYCJE SPOTLIGHT [K]
+  // =========================================================================
   const lightbarGroup = new THREE.Group();
   const barZ = rackCenterZ - rackLength / 2 - 0.02;
   const barY = rackY + 0.14;
 
   const barHousing = new THREE.Mesh(
     new THREE.BoxGeometry(1.18, 0.11, 0.13),
-    trimMat
+    steelMat
   );
   barHousing.position.set(0, barY, barZ);
   lightbarGroup.add(barHousing);
 
   const barBracketGeo = new THREE.BoxGeometry(0.05, 0.09, 0.08);
   for (const bx of [-0.52, 0.52]) {
-    const bracket = new THREE.Mesh(barBracketGeo, trimMat);
+    const bracket = new THREE.Mesh(barBracketGeo, steelMat);
     bracket.position.set(bx, barY - 0.07, barZ + 0.02);
     lightbarGroup.add(bracket);
   }
@@ -678,7 +1330,7 @@ function buildChassisMesh() {
 
   const rearLedHousing = new THREE.Mesh(
     new THREE.BoxGeometry(0.38, 0.09, 0.1),
-    trimMat
+    steelMat
   );
   rearLedHousing.position.set(0, rearBarY, rearBarZ);
   rearLedHousing.rotation.x = 0.25;
@@ -686,7 +1338,7 @@ function buildChassisMesh() {
 
   const rearLedBracket = new THREE.Mesh(
     new THREE.BoxGeometry(0.08, 0.08, 0.06),
-    trimMat
+    steelMat
   );
   rearLedBracket.position.set(0, rearBarY - 0.06, rearBarZ - 0.02);
   lightbarGroup.add(rearLedBracket);
@@ -716,23 +1368,85 @@ function buildChassisMesh() {
 
   group.add(lightbarGroup);
 
-  // 7. Przedni grill, okrągłe reflektory i kierunkowskazy
-  const grille = new THREE.Mesh(
-    new THREE.BoxGeometry(0.92, 0.34, 0.08),
+  // =========================================================================
+  // 7. PRZEDNI GRILL Z ŻEBERKAMI, REFLEKTORY Z OSŁONAMI I KIERUNKOWSKAZY
+  // =========================================================================
+  const grilleRecess = new THREE.Mesh(
+    new THREE.BoxGeometry(0.94, 0.36, 0.06),
     grilleMat
   );
-  grille.position.set(0, 0.3, -1.94);
-  group.add(grille);
+  grilleRecess.position.set(0, 0.3, -1.93);
+  group.add(grilleRecess);
 
-  const headlightGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.08, 12);
+  // Ramka grilla (góra, dół, boki) + 5 poziomych żeberek w stylu Defendera
+  const grilleTopBottomGeo = new THREE.BoxGeometry(0.98, 0.035, 0.075);
+  for (const gy of [0.47, 0.13]) {
+    const bar = new THREE.Mesh(grilleTopBottomGeo, steelMat);
+    bar.position.set(0, gy, -1.95);
+    group.add(bar);
+  }
+  const grilleSideGeo = new THREE.BoxGeometry(0.035, 0.36, 0.075);
+  for (const gx of [-0.475, 0.475]) {
+    const bar = new THREE.Mesh(grilleSideGeo, steelMat);
+    bar.position.set(gx, 0.3, -1.95);
+    group.add(bar);
+  }
+  const grilleSlatGeo = new THREE.BoxGeometry(0.9, 0.024, 0.055);
+  for (let i = 0; i < 5; i++) {
+    const slat = new THREE.Mesh(grilleSlatGeo, steelMat);
+    slat.position.set(0, 0.18 + i * 0.06, -1.955);
+    group.add(slat);
+  }
+  // Mały srebrny emblemat na górnej listwie grilla
+  const frontBadge = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, 0.045, 0.025),
+    chromeMat
+  );
+  frontBadge.position.set(0.28, 0.45, -1.975);
+  group.add(frontBadge);
+
+  const headlightBezelGeo = new THREE.CylinderGeometry(0.142, 0.142, 0.07, 12);
+  headlightBezelGeo.rotateX(Math.PI / 2);
+  const headlightGeo = new THREE.CylinderGeometry(0.118, 0.118, 0.08, 12);
   headlightGeo.rotateX(Math.PI / 2);
+  const blinkerRoundGeo = new THREE.CylinderGeometry(0.046, 0.046, 0.065, 10);
+  blinkerRoundGeo.rotateX(Math.PI / 2);
+
   const headlights = [];
   for (const hx of [-0.66, 0.66]) {
+    const sideSign = Math.sign(hx);
+
+    // Czarna oprawa reflektora + świecąca soczewka
+    const bezel = new THREE.Mesh(headlightBezelGeo, steelMat);
+    bezel.position.set(hx, 0.32, -1.935);
+    group.add(bezel);
+
     const lamp = new THREE.Mesh(headlightGeo, headlightMat);
     lamp.position.set(hx, 0.32, -1.94);
     group.add(lamp);
 
-    // Działający reflektor przedni (ciepły halogenowy snop światła rzucany na drogę)
+    // Metalowa osłona / kratka ochronna przed reflektorem (light guard)
+    const guardGroup = new THREE.Group();
+    guardGroup.position.set(hx, 0.32, -1.995);
+    for (const gx of [-0.14, 0.14]) {
+      const vBar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.018, 0.28, 0.03),
+        steelMat
+      );
+      vBar.position.set(gx, 0, 0);
+      guardGroup.add(vBar);
+    }
+    for (const gy of [-0.11, 0, 0.11]) {
+      const hBar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.29, 0.016, 0.018),
+        steelMat
+      );
+      hBar.position.set(0, gy, -0.012);
+      guardGroup.add(hBar);
+    }
+    group.add(guardGroup);
+
+    // Działający reflektor przedni (NIEZMIENIONA pozycja i kierunek SpotLight!)
     const spot = new THREE.SpotLight(
       0xffe0a3,
       78,
@@ -748,87 +1462,234 @@ function buildChassisMesh() {
     group.add(spot.target);
     headlights.push(spot);
 
-    const blinker = new THREE.Mesh(
-      new THREE.BoxGeometry(0.1, 0.07, 0.06),
+    // Pomarańczowy kierunkowskaz + mała lampka pozycyjna obok głównego reflektora
+    const blinker = new THREE.Mesh(blinkerRoundGeo, blinkerMat);
+    blinker.position.set(hx + sideSign * 0.16, 0.2, -1.945);
+    group.add(blinker);
+
+    const sideMarker = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.032, 0.055, 8).rotateX(Math.PI / 2),
       blinkerMat
     );
-    blinker.position.set(hx * 1.15, 0.18, -1.94);
-    group.add(blinker);
+    sideMarker.position.set(hx + sideSign * 0.16, 0.32, -1.945);
+    group.add(sideMarker);
   }
 
-  // 8. Przedni zderzak terenowy z orurowaniem (bullbar)
+  // =========================================================================
+  // 8. MASYWNY PRZEDNI ZDERZAK Z SZEKLAMI I RURKOWYM BULL-BAREM
+  // =========================================================================
   const frontBumper = new THREE.Mesh(
-    new THREE.BoxGeometry(1.92, 0.2, 0.24),
-    trimMat
+    new THREE.BoxGeometry(1.94, 0.22, 0.26),
+    steelMat
   );
   frontBumper.position.set(0, 0.04, -2.04);
   group.add(frontBumper);
 
-  const bullbarPostGeo = new THREE.BoxGeometry(0.06, 0.42, 0.06);
-  for (const bx of [-0.46, 0.46]) {
-    const post = new THREE.Mesh(bullbarPostGeo, trimMat);
-    post.position.set(bx, 0.3, -2.08);
-    group.add(post);
+  // Skośne nakładki końcowe zderzaka (heavy-duty offroad bumper)
+  for (const side of [-1, 1]) {
+    const endCap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.19, 0.28),
+      rubberMat
+    );
+    endCap.position.set(side * 0.96, 0.04, -2.01);
+    endCap.rotation.y = side * -0.18;
+    group.add(endCap);
   }
-  const bullbarTop = new THREE.Mesh(
-    new THREE.BoxGeometry(0.98, 0.06, 0.06),
-    trimMat
-  );
-  bullbarTop.position.set(0, 0.48, -2.08);
-  group.add(bullbarTop);
 
-  // 9. Tylny zderzak, hak holowniczy, światła stopu i koło zapasowe
+  // Rolkowa prowadnica liny wyciągarki na środku zderzaka + osłona podwozia (skid plate)
+  const fairlead = new THREE.Mesh(
+    new THREE.BoxGeometry(0.32, 0.11, 0.06),
+    chromeMat
+  );
+  fairlead.position.set(0, 0.06, -2.17);
+  group.add(fairlead);
+
+  const fairleadSlot = new THREE.Mesh(
+    new THREE.BoxGeometry(0.22, 0.045, 0.07),
+    grilleMat
+  );
+  fairleadSlot.position.set(0, 0.06, -2.175);
+  group.add(fairleadSlot);
+
+  const skidPlate = new THREE.Mesh(
+    new THREE.BoxGeometry(1.12, 0.04, 0.42),
+    steelMat
+  );
+  skidPlate.position.set(0, -0.11, -1.86);
+  skidPlate.rotation.x = 0.42;
+  group.add(skidPlate);
+
+  // Dwie czerwone szekle holownicze (D-ring shackles) z przodu zderzaka
+  for (const sx of [-0.52, 0.52]) {
+    const shackleMount = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.1, 0.08),
+      steelMat
+    );
+    shackleMount.position.set(sx, 0.04, -2.18);
+    group.add(shackleMount);
+
+    const shackleRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.052, 0.018, 8, 12),
+      shackleMat
+    );
+    shackleRing.rotation.y = Math.PI / 2;
+    shackleRing.position.set(sx, 0.0, -2.22);
+    group.add(shackleRing);
+
+    const shacklePin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.015, 0.015, 0.11, 8),
+      chromeMat
+    );
+    shacklePin.rotation.z = Math.PI / 2;
+    shacklePin.position.set(sx, 0.04, -2.21);
+    group.add(shacklePin);
+  }
+
+  // Rurkowe orurowanie przednie (A-bar + boczne skrzydełka chroniące reflektory)
+  const bullR = 0.028;
+  for (const side of [-1, 1]) {
+    // Główne słupki A-baru lekko pochylone do przodu
+    group.add(
+      createTubeSegment(
+        new THREE.Vector3(side * 0.48, 0.12, -2.08),
+        new THREE.Vector3(side * 0.42, 0.54, -2.13),
+        bullR,
+        steelMat
+      )
+    );
+    // Boczne rurki osłaniające reflektory
+    group.add(
+      createTubeSegment(
+        new THREE.Vector3(side * 0.45, 0.45, -2.11),
+        new THREE.Vector3(side * 0.86, 0.44, -2.06),
+        bullR * 0.82,
+        steelMat
+      )
+    );
+    group.add(
+      createTubeSegment(
+        new THREE.Vector3(side * 0.86, 0.44, -2.06),
+        new THREE.Vector3(side * 0.88, 0.12, -2.04),
+        bullR * 0.82,
+        steelMat
+      )
+    );
+  }
+  // Górna i środkowa poprzeczka bull-baru
+  group.add(
+    createTubeSegment(
+      new THREE.Vector3(-0.42, 0.54, -2.13),
+      new THREE.Vector3(0.42, 0.54, -2.13),
+      bullR,
+      steelMat
+    )
+  );
+  group.add(
+    createTubeSegment(
+      new THREE.Vector3(-0.45, 0.34, -2.11),
+      new THREE.Vector3(0.45, 0.34, -2.11),
+      bullR * 0.82,
+      steelMat
+    )
+  );
+
+  // =========================================================================
+  // 9. TYŁ AUTA: ZDERZAK, HAK, ŚWIATŁA, PRZECIWMGIELNE/COFANIA, CHLAPACZE I KOŁO ZAPASOWE
+  // =========================================================================
   const rearBumper = new THREE.Mesh(
-    new THREE.BoxGeometry(1.9, 0.2, 0.22),
-    trimMat
+    new THREE.BoxGeometry(1.92, 0.2, 0.22),
+    steelMat
   );
   rearBumper.position.set(0, 0.04, 2.08);
   group.add(rearBumper);
 
-  // Hak holowniczy z kulą z tyłu zderzaka (zgodny z punktem sprzęgu przyczepki)
+  // Stopień wejściowy na środku tylnego zderzaka
+  const rearStep = new THREE.Mesh(
+    new THREE.BoxGeometry(0.68, 0.03, 0.16),
+    rubberMat
+  );
+  rearStep.position.set(0, 0.15, 2.1);
+  group.add(rearStep);
+
+  // Hak holowniczy z kulą z tyłu zderzaka (NIEZMIENIONA pozycja zgodna z przyczepką!)
   const hitchNeck = new THREE.Mesh(
     new THREE.BoxGeometry(0.1, 0.08, 0.26),
-    trimMat
+    steelMat
   );
   hitchNeck.position.set(0, -0.02, 2.26);
   group.add(hitchNeck);
 
   const hitchBall = new THREE.Mesh(
     new THREE.SphereGeometry(0.065, 10, 8),
-    trimMat
+    chromeMat
   );
   hitchBall.position.set(0, 0.04, 2.38);
   group.add(hitchBall);
 
+  // Tylne lampy pozycyjne/stopu w czarnych oprawach + tylne kierunkowskazy
   const taillightGeo = new THREE.BoxGeometry(0.14, 0.2, 0.07);
-  for (const tx of [-0.72, 0.72]) {
+  const tailHousingGeo = new THREE.BoxGeometry(0.18, 0.3, 0.06);
+  for (const tx of [-0.73, 0.73]) {
+    const housing = new THREE.Mesh(tailHousingGeo, rubberMat);
+    housing.position.set(tx, 0.32, 1.995);
+    group.add(housing);
+
     const tail = new THREE.Mesh(taillightGeo, taillightMat);
     tail.position.set(tx, 0.3, 2.01);
     group.add(tail);
+
+    const rearBlinker = new THREE.Mesh(
+      new THREE.BoxGeometry(0.13, 0.065, 0.06),
+      blinkerMat
+    );
+    rearBlinker.position.set(tx, 0.43, 2.01);
+    group.add(rearBlinker);
   }
 
-  // Delikatna czerwona poświata za tylnym zderzakiem (rozjaśnia się mocno przy hamowaniu)
+  // Małe tylne lampy przeciwmgielna (lewa, czerwona) i cofania (prawa, biała)
+  const fogHousingGeo = new THREE.BoxGeometry(0.15, 0.09, 0.065);
+  const fogLensGeo = new THREE.BoxGeometry(0.12, 0.065, 0.025);
+
+  const fogHousing = new THREE.Mesh(fogHousingGeo, rubberMat);
+  fogHousing.position.set(-0.62, 0.14, 2.04);
+  group.add(fogHousing);
+  const fogLens = new THREE.Mesh(fogLensGeo, fogLampMat);
+  fogLens.position.set(-0.62, 0.14, 2.075);
+  group.add(fogLens);
+
+  const revHousing = new THREE.Mesh(fogHousingGeo, rubberMat);
+  revHousing.position.set(0.62, 0.14, 2.04);
+  group.add(revHousing);
+  const revLens = new THREE.Mesh(fogLensGeo, reverseLampMat);
+  revLens.position.set(0.62, 0.14, 2.075);
+  group.add(revLens);
+
+  // Chlapacze za tylnymi kołami (matowa guma)
+  const mudflapGeo = new THREE.BoxGeometry(0.36, 0.32, 0.028);
+  for (const mx of [-0.74, 0.74]) {
+    const mudflap = new THREE.Mesh(mudflapGeo, rubberMat);
+    mudflap.position.set(mx, -0.1, 1.92);
+    mudflap.rotation.x = 0.12;
+    group.add(mudflap);
+  }
+
+  // Delikatna czerwona poświata za tylnym zderzakiem (NIEZMIENIONA pozycja!)
   const brakeGlowLight = new THREE.PointLight(0xff2211, 0.7, 6.5, 2.0);
   brakeGlowLight.position.set(0, 0.32, 2.3);
   group.add(brakeGlowLight);
 
-  const spareTire = buildWheelMesh(0.42, 0.24);
+  // Pełnowymiarowe koło zapasowe zamontowane na stalowym uchwycie na tylnych drzwiach
+  const spareCarrier = new THREE.Mesh(
+    new THREE.BoxGeometry(0.28, 0.28, 0.14),
+    steelMat
+  );
+  spareCarrier.position.set(0, 0.48, 2.03);
+  group.add(spareCarrier);
+
+  const spareTire = buildWheelMesh(0.45, 0.28);
   spareTire.rotation.y = Math.PI / 2;
-  spareTire.position.set(0, 0.47, 2.13);
+  spareTire.position.set(0, 0.5, 2.15);
   group.add(spareTire);
-
-  // Lusterka boczne
-  const mirrorArmGeo = new THREE.BoxGeometry(0.18, 0.04, 0.04);
-  const mirrorHeadGeo = new THREE.BoxGeometry(0.06, 0.18, 0.12);
-  for (const side of [-1, 1]) {
-    const arm = new THREE.Mesh(mirrorArmGeo, trimMat);
-    arm.position.set(side * 0.92, 0.64, -0.45);
-    group.add(arm);
-
-    const head = new THREE.Mesh(mirrorHeadGeo, trimMat);
-    head.position.set(side * 1.0, 0.67, -0.45);
-    group.add(head);
-  }
 
   enableShadows(group);
 
@@ -844,63 +1705,240 @@ function buildChassisMesh() {
 }
 
 /**
- * Buduje osobne koło terenowe (opona + jasna stalowa felga + śruby) z osią obrotu wzdłuż X.
+ * Buduje szczegółowe koło terenowe (szeroka opona z klockami bieżnika, głęboka stalowa felga
+ * kremowo-szara, piasta centralna i 6 widocznych śrub) z osią obrotu wzdłuż X.
  */
 function buildWheelMesh(radius = WHEEL_RADIUS, width = WHEEL_WIDTH) {
   const wheelGroup = new THREE.Group();
 
   const tireMat = new THREE.MeshStandardMaterial({
-    color: 0x1c1d20,
+    color: 0x17181b, // głęboka matowa guma terenowa
+    roughness: 0.94,
+    metalness: 0.04,
+  });
+  const sidewallMat = new THREE.MeshStandardMaterial({
+    color: 0x1e2024,
     roughness: 0.9,
     metalness: 0.05,
   });
   const rimMat = new THREE.MeshStandardMaterial({
-    color: 0xd6d0c0,
-    roughness: 0.42,
-    metalness: 0.45,
+    color: 0xdad4c2, // klasyczna kremowo-szara stalowa felga
+    roughness: 0.38,
+    metalness: 0.46,
+  });
+  const rimInnerMat = new THREE.MeshStandardMaterial({
+    color: 0xbcb6a4, // lekko ciemniejsze zagłębienie felgi (deep dish)
+    roughness: 0.44,
+    metalness: 0.48,
   });
   const hubMat = new THREE.MeshStandardMaterial({
-    color: 0x2a2c30,
-    roughness: 0.55,
-    metalness: 0.5,
+    color: 0x26292e, // ciemna centralna piasta sprzęgiełka 4x4
+    roughness: 0.42,
+    metalness: 0.65,
+  });
+  const lugMat = new THREE.MeshStandardMaterial({
+    color: 0xbac2ca, // metaliczne śruby kół
+    roughness: 0.28,
+    metalness: 0.85,
   });
 
-  const tireGeo = new THREE.CylinderGeometry(radius, radius, width, 16);
-  tireGeo.rotateZ(Math.PI / 2);
-  wheelGroup.add(new THREE.Mesh(tireGeo, tireMat));
-
-  const rimGeo = new THREE.CylinderGeometry(
-    radius * 0.58,
-    radius * 0.58,
-    width + 0.02,
-    12
+  // Szerszy, lekko fazowany korpus opony terenowej (tread carcass + ścianki boczne)
+  const visualWidth = width * 1.12;
+  const carcassRadius = radius * 0.965;
+  const tireCoreGeo = new THREE.CylinderGeometry(
+    carcassRadius,
+    carcassRadius,
+    visualWidth * 0.86,
+    18
   );
-  rimGeo.rotateZ(Math.PI / 2);
-  wheelGroup.add(new THREE.Mesh(rimGeo, rimMat));
+  tireCoreGeo.rotateZ(Math.PI / 2);
+  wheelGroup.add(new THREE.Mesh(tireCoreGeo, tireMat));
 
+  // Wyprofilowane ścianki boczne opony (zaokrąglony bark opony low-poly)
+  const sidewallGeo = new THREE.CylinderGeometry(
+    radius * 0.88,
+    radius * 0.88,
+    visualWidth,
+    18
+  );
+  sidewallGeo.rotateZ(Math.PI / 2);
+  wheelGroup.add(new THREE.Mesh(sidewallGeo, sidewallMat));
+
+  // Pierścień agresywnych klocków bieżnika mud-terrain (18 par klocków wokół obwodu)
+  const lugCount = 18;
+  const shoulderLugGeo = new THREE.BoxGeometry(
+    visualWidth * 0.34,
+    radius * 0.085,
+    radius * 0.145
+  );
+  const centerLugGeo = new THREE.BoxGeometry(
+    visualWidth * 0.28,
+    radius * 0.075,
+    radius * 0.13
+  );
+  const lugOrbitR = radius * 0.965;
+
+  for (let i = 0; i < lugCount; i++) {
+    const angle = (i / lugCount) * Math.PI * 2;
+    const alt = i % 2 === 0 ? 1 : -1;
+
+    // Klocki na lewym i prawym barku opony (lekko naprzemienne)
+    for (const side of [-1, 1]) {
+      const a = angle + (side > 0 ? Math.PI / lugCount : 0);
+      const lug = new THREE.Mesh(shoulderLugGeo, tireMat);
+      lug.position.set(
+        side * (visualWidth * 0.29),
+        Math.cos(a) * lugOrbitR,
+        Math.sin(a) * lugOrbitR
+      );
+      lug.rotation.x = -a;
+      wheelGroup.add(lug);
+    }
+
+    // Centralny klocek bieżnika (co drugi z lekkim przesunięciem bocznym)
+    const centerLug = new THREE.Mesh(centerLugGeo, tireMat);
+    centerLug.position.set(
+      alt * (visualWidth * 0.05),
+      Math.cos(angle) * lugOrbitR,
+      Math.sin(angle) * lugOrbitR
+    );
+    centerLug.rotation.x = -angle;
+    wheelGroup.add(centerLug);
+  }
+
+  // Głęboka stalowa felga (zewnętrzny rant + cofnięta tarcza felgi)
+  const rimRadius = radius * 0.56;
+  const rimRingGeo = new THREE.TorusGeometry(rimRadius * 0.94, radius * 0.055, 8, 16);
+  rimRingGeo.rotateY(Math.PI / 2);
+  for (const side of [-1, 1]) {
+    const rimLip = new THREE.Mesh(rimRingGeo, rimMat);
+    rimLip.position.set(side * (visualWidth * 0.44), 0, 0);
+    wheelGroup.add(rimLip);
+  }
+
+  // Wewnętrzny bęben felgi (głębsze osadzenie)
+  const rimBarrelGeo = new THREE.CylinderGeometry(
+    rimRadius * 0.92,
+    rimRadius * 0.92,
+    visualWidth * 0.86,
+    14
+  );
+  rimBarrelGeo.rotateZ(Math.PI / 2);
+  wheelGroup.add(new THREE.Mesh(rimBarrelGeo, rimInnerMat));
+
+  // Tarcza środkowa felgi (lekko cofnięta względem rantu)
+  const rimDiscGeo = new THREE.CylinderGeometry(
+    rimRadius * 0.72,
+    rimRadius * 0.72,
+    visualWidth * 0.92,
+    14
+  );
+  rimDiscGeo.rotateZ(Math.PI / 2);
+  wheelGroup.add(new THREE.Mesh(rimDiscGeo, rimMat));
+
+  // Centralna piasta sprzęgiełka 4x4 (wystająca z obu stron, więc koło działa na lewej i prawej osi)
   const hubGeo = new THREE.CylinderGeometry(
-    radius * 0.22,
-    radius * 0.22,
-    width + 0.06,
-    8
+    radius * 0.19,
+    radius * 0.21,
+    visualWidth * 1.12,
+    10
   );
   hubGeo.rotateZ(Math.PI / 2);
   wheelGroup.add(new THREE.Mesh(hubGeo, hubMat));
 
-  const spokeGeo = new THREE.BoxGeometry(
-    width + 0.045,
-    radius * 0.92,
-    radius * 0.14
+  // 6 widocznych metalicznych śrub (lug nuts) + 6 otworów/akcentów wokół tarczy felgi
+  const nutGeo = new THREE.CylinderGeometry(
+    radius * 0.036,
+    radius * 0.036,
+    visualWidth * 1.0,
+    6
   );
-  wheelGroup.add(new THREE.Mesh(spokeGeo, hubMat));
+  nutGeo.rotateZ(Math.PI / 2);
+  const ventGeo = new THREE.BoxGeometry(
+    visualWidth * 0.94,
+    radius * 0.08,
+    radius * 0.065
+  );
 
-  const spoke2 = new THREE.Mesh(spokeGeo, hubMat);
-  spoke2.rotation.x = Math.PI / 2;
-  wheelGroup.add(spoke2);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const nutR = radius * 0.3;
+    const nut = new THREE.Mesh(nutGeo, lugMat);
+    nut.position.set(0, Math.cos(a) * nutR, Math.sin(a) * nutR);
+    wheelGroup.add(nut);
+
+    const ventR = radius * 0.44;
+    const vent = new THREE.Mesh(ventGeo, hubMat);
+    vent.position.set(0, Math.cos(a + 0.52) * ventR, Math.sin(a + 0.52) * ventR);
+    vent.rotation.x = -(a + 0.52);
+    wheelGroup.add(vent);
+  }
 
   enableShadows(wheelGroup);
 
   return wheelGroup;
+}
+
+/**
+ * Tworzy statyczny, klimatyczny model zaparkowanej terenówki 4x4 (np. przy chacie w obozie)
+ * oparty na tej samej szczegółowej geometrii Defendera, z wyłączonymi światłami i lekko
+ * skręconymi przednimi kołami — bez dodatkowych SpotLightów obciążających renderowanie.
+ */
+export function createParkedVehicleMesh({
+  bodyColor = 0xb58218, // klasyczny ciemnożółty / wyprawowa ochra (Camel Trophy)
+  steerAngle = 0.26,
+} = {}) {
+  const root = new THREE.Group();
+  const {
+    group: chassis,
+    headlightMat,
+    taillightMat,
+    lightbarLensMat,
+  } = buildChassisMesh({ bodyColor });
+
+  // Usuń dynamiczne źródła światła (auto stoi zaparkowane i zgaszone przy chacie)
+  const lightsToRemove = [];
+  chassis.traverse((child) => {
+    if (child.isLight) {
+      lightsToRemove.push(child);
+    }
+  });
+  for (const l of lightsToRemove) {
+    if (l.target && l.target.parent) {
+      l.target.parent.remove(l.target);
+    }
+    if (l.parent) {
+      l.parent.remove(l);
+    }
+  }
+
+  // Zgaszone klosze lamp na postoju
+  headlightMat.emissiveIntensity = 0.06;
+  taillightMat.emissiveIntensity = 0.08;
+  lightbarLensMat.emissiveIntensity = 0.04;
+
+  root.add(chassis);
+
+  // 4 szczegółowe koła terenowe na naturalnym spoczynkowym ugięciu zawieszenia
+  const wheelY = WHEEL_CONNECTION_Y - 0.62; // -0.30 (spód opony na y = -0.78)
+  const wheelSpecs = [
+    { x: -HALF_TRACK, z: FRONT_Z, steer: steerAngle },
+    { x: HALF_TRACK, z: FRONT_Z, steer: steerAngle },
+    { x: -HALF_TRACK, z: REAR_Z, steer: 0 },
+    { x: HALF_TRACK, z: REAR_Z, steer: 0 },
+  ];
+
+  for (const ws of wheelSpecs) {
+    const wheel = buildWheelMesh(WHEEL_RADIUS, WHEEL_WIDTH);
+    wheel.position.set(ws.x, wheelY, ws.z);
+    wheel.rotation.y = ws.steer;
+    root.add(wheel);
+  }
+
+  return {
+    group: root,
+    bottomOffset: WHEEL_RADIUS - wheelY, // 0.78 m od spodu opon do środka układu bryły
+  };
 }
 
 /**
@@ -1202,6 +2240,59 @@ export function createVehicle({
     syncVisuals(1 / 60);
   }
 
+  function teleportTo(x, z, yaw = 0) {
+    extinguish();
+    const groundY = getTerrainHeight(x, z);
+    chassisBody.position.set(x, groundY + 1.25, z);
+    chassisBody.interpolatedPosition.copy(chassisBody.position);
+    chassisBody.velocity.set(0, 0, 0);
+    chassisBody.angularVelocity.set(0, 0, 0);
+    chassisBody.quaternion.setFromEuler(0, yaw, 0);
+    chassisBody.interpolatedQuaternion.copy(chassisBody.quaternion);
+    currentSteer = 0;
+    currentThrottle = 0;
+    safeGraceTimer = 1.5;
+    wasAirborne = false;
+    chassisBody.wakeUp();
+    syncVisuals(1 / 60);
+  }
+
+  const tmpWheelWorldCannon = new CANNON.Vec3();
+  let currentAvgIce = 0;
+
+  function updateWheelGrip() {
+    const eased = liftProgress * liftProgress * (3 - 2 * liftProgress);
+    const baseGrip = THREE.MathUtils.lerp(
+      NORMAL_FRICTION_SLIP,
+      LIFT_FRICTION_SLIP,
+      eased
+    );
+    const iceGrip = THREE.MathUtils.lerp(
+      ICE_FRICTION_SLIP_4H,
+      ICE_FRICTION_SLIP_4L,
+      eased
+    );
+
+    let iceSum = 0;
+    for (let i = 0; i < vehicle.wheelInfos.length; i++) {
+      const w = vehicle.wheelInfos[i];
+      chassisBody.pointToWorldFrame(
+        w.chassisConnectionPointLocal,
+        tmpWheelWorldCannon
+      );
+      const wheelIce = getIceFactorAt(
+        tmpWheelWorldCannon.x,
+        tmpWheelWorldCannon.z
+      );
+      iceSum += wheelIce;
+      // Mocna, nieliniowa utrata przyczepności na gołoledzi (μ spada w okolice 0.25–0.35 w 4H)
+      const slipT = wheelIce > 0 ? Math.pow(wheelIce, 0.52) : 0;
+      w.frictionSlip = THREE.MathUtils.lerp(baseGrip, iceGrip, slipT);
+    }
+    currentAvgIce = iceSum / vehicle.wheelInfos.length;
+    return currentAvgIce;
+  }
+
   function applySuspensionLift(progress) {
     const eased = progress * progress * (3 - 2 * progress);
     const restLen = THREE.MathUtils.lerp(
@@ -1219,19 +2310,14 @@ export function createVehicle({
       LIFT_STIFFNESS,
       eased
     );
-    const grip = THREE.MathUtils.lerp(
-      NORMAL_FRICTION_SLIP,
-      LIFT_FRICTION_SLIP,
-      eased
-    );
 
     for (let i = 0; i < vehicle.wheelInfos.length; i++) {
       const w = vehicle.wheelInfos[i];
       w.suspensionRestLength = restLen;
       w.maxSuspensionTravel = maxTravel;
       w.suspensionStiffness = stiffness;
-      w.frictionSlip = grip;
     }
+    updateWheelGrip();
   }
 
   function handleKey(event, isDown) {
@@ -1357,6 +2443,9 @@ export function createVehicle({
       chassisBody.wakeUp();
     }
 
+    // Dynamiczna przyczepność każdego koła (uwzględnia oblodzoną drogę na Wysokiej Grani i Alpejskim Zakręcie)
+    const avgIce = updateWheelGrip();
+
     // Gdy sterowanie jest zablokowane (ekran wyboru trybu / menu pauzy), utrzymaj auto nieruchomo
     if (!controlsEnabled) {
       for (let i = 0; i < 4; i++) {
@@ -1393,7 +2482,8 @@ export function createVehicle({
     if (input.left) targetSteer += dynamicMaxSteer;
     if (input.right) targetSteer -= dynamicMaxSteer;
 
-    const steerAlpha = 1 - Math.exp(-STEER_RATE * 2.2 * delta);
+    const iceSteerScale = 1 - avgIce * 0.58;
+    const steerAlpha = 1 - Math.exp(-STEER_RATE * 2.2 * iceSteerScale * delta);
     currentSteer = THREE.MathUtils.lerp(currentSteer, targetSteer, steerAlpha);
 
     vehicle.setSteeringValue(currentSteer, 0);
@@ -1497,14 +2587,45 @@ export function createVehicle({
       }
     }
 
+    // Na gołoledzi w 4H zbyt mocne wciśnięcie gazu powoduje buksowanie opon zamiast natychmiastowego „wgryzienia się” w drogę
+    const iceDriveScale =
+      avgIce > 0.1 && !crawlerMode ? 1 - avgIce * 0.42 : 1;
+
     for (let i = 0; i < 4; i++) {
-      vehicle.applyEngineForce(engineForce, i);
+      vehicle.applyEngineForce(engineForce * iceDriveScale, i);
     }
 
-    vehicle.setBrake(frontBrake, 0);
-    vehicle.setBrake(frontBrake, 1);
-    vehicle.setBrake(rearBrake, 2);
-    vehicle.setBrake(rearBrake, 3);
+    // Na oblodzonej drodze hamulce łapią znacznie słabiej — auto ślizga się dalej i łatwiej ucieka tyłem przy ręcznym/skręcie
+    const brakeIceFactor = 1 - avgIce * 0.78;
+    vehicle.setBrake(frontBrake * brakeIceFactor, 0);
+    vehicle.setBrake(frontBrake * brakeIceFactor, 1);
+    vehicle.setBrake(rearBrake * brakeIceFactor, 2);
+    vehicle.setBrake(rearBrake * brakeIceFactor, 3);
+
+    // Dodatkowy, wyczuwalny poślizg / zarzucanie na lodzie przy ostrzejszym skręcie lub hamowaniu w 4H
+    if (avgIce > 0.25 && vehicle.numWheelsOnGround >= 2 && absSpeed > 1.8) {
+      const steerIntensity = Math.abs(currentSteer) / MAX_STEER_LOW_SPEED;
+      const isBrakingHard =
+        input.handbrake ||
+        (input.backward && forwardSpeed > 1.2) ||
+        (input.forward && forwardSpeed < -1.2);
+      const driftStrength =
+        avgIce *
+        (crawlerMode ? 0.32 : 1.0) *
+        (steerIntensity * (isBrakingHard ? 1.45 : 0.72) +
+          (isBrakingHard ? 0.25 : 0));
+
+      if (driftStrength > 0.08 && Math.abs(currentSteer) > 0.04) {
+        const turnSign = Math.sign(currentSteer) * (forwardSpeed >= 0 ? 1 : -1);
+        const yawNudge =
+          turnSign *
+          driftStrength *
+          Math.min(1.6, absSpeed * 0.22) *
+          delta *
+          1.35;
+        chassisBody.angularVelocity.y += yawNudge;
+      }
+    }
 
     // Światła tylne świecą wyraźnie mocniej przy hamowaniu (S / Strzałka w dół lub Spacja)
     const isBraking =
@@ -1601,6 +2722,7 @@ export function createVehicle({
     syncVisuals,
     resetUpright,
     resetToStart,
+    teleportTo,
     ignite,
     extinguish,
     isWrecked: () => isWrecked,
@@ -1613,6 +2735,7 @@ export function createVehicle({
     setCrawlerMode,
     getCrawlerMode: () => crawlerMode,
     getLiftProgress: () => liftProgress,
+    getIceFactor: () => currentAvgIce,
     setControlsEnabled,
     isControlsEnabled: () => controlsEnabled,
     dispose() {

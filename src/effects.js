@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { getRoadInfo } from './road.js';
 import { WATER_LEVEL, isInsideWaterBounds } from './water.js';
-import { getSnowDepthAt } from './snow.js';
+import { getSnowDepthAt, getIceFactorAt } from './snow.js';
 
 /**
  * 4 oryginalne, generowane proceduralnie utwory Lo-Fi (100% Web Audio API, bez praw autorskich).
@@ -255,6 +255,9 @@ function createWheelDustSystem(scene, getTerrainHeight, maxParticles = 180) {
           if (getTerrainHeight && getSnowDepthAt(wp.x, wp.z, getTerrainHeight) > 0.15) {
             continue;
           }
+          if (getIceFactorAt(wp.x, wp.z) > 0.25) {
+            continue;
+          }
           const road = getRoadInfo(wp.x, wp.z);
           const isMud = (road && road.surface === 'mud') || wp.y < -1.2;
           const isLeaf = Math.random() < 0.28;
@@ -337,12 +340,24 @@ export function createEffects({
   let foleyVolume = 1.0;
   let ambientVolume = 1.0;
 
-  // Węzły silnika
-  let engineOscMain = null;
-  let engineOscSub = null;
+  // Węzły silnika (próbka /sounds/engine.mp3 -> BiquadFilterNode lowpass -> GainNode)
+  let engineSource = null;
   let engineFilter = null;
   let engineGain = null;
-  let engineNoiseGain = null;
+  let engineSampleLoaded = false;
+  let airReleaseBuffer = null;
+
+  // Symulacja 4-biegowej skrzyni i płynnego RPM (0..1)
+  const GEAR_RANGES = [
+    { min: 0, max: 15, down: -1, up: 14.5 }, // Bieg 1
+    { min: 9, max: 28, down: 11.0, up: 27.5 }, // Bieg 2
+    { min: 20, max: 42, down: 22.5, up: 41.5 }, // Bieg 3
+    { min: 32, max: 56, down: 35.5, up: 999 }, // Bieg 4
+  ];
+  let currentGear = 0; // indeks 0..3 (biegi 1..4)
+  let currentRpmNorm = 0;
+  let smoothedThrottleLoad = 0;
+  let shiftDipTimer = 0;
 
   // Węzły radia Lo-Fi
   let lofiGain = null;
@@ -364,6 +379,8 @@ export function createEffects({
   let splashFilter = null;
   let snowCrunchGain = null;
   let snowCrunchFilter = null;
+  let iceSkidGain = null;
+  let iceSkidFilter = null;
   let winchOsc = null;
   let winchMotorGain = null;
   let fireLoopGain = null;
@@ -428,49 +445,19 @@ export function createEffects({
 
     noiseBuffer = createNoiseBuffer(audioCtx, 3.0);
 
-    // --- 1. Proceduralny dźwięk silnika 4x4 (sawtooth + triangle + ciepły lowpass) ---
+    // --- 1. Dźwięk silnika z próbki /sounds/engine.mp3 (fetch + decodeAudioData -> lowpass -> gain) ---
     engineFilter = audioCtx.createBiquadFilter();
     engineFilter.type = 'lowpass';
-    engineFilter.frequency.value = 165;
-    engineFilter.Q.value = 2.4;
+    engineFilter.frequency.value = 350; // ciepły, stłumiony bas na biegu jałowym
+    engineFilter.Q.value = 1.1;
 
     engineGain = audioCtx.createGain();
-    engineGain.gain.value = 0.14;
+    engineGain.gain.value = 0.62 * engineVolume;
     engineFilter.connect(engineGain);
     engineGain.connect(masterGain);
 
-    engineOscMain = audioCtx.createOscillator();
-    engineOscMain.type = 'sawtooth';
-    engineOscMain.frequency.value = 46;
-    const mainOscGain = audioCtx.createGain();
-    mainOscGain.gain.value = 0.55;
-    engineOscMain.connect(mainOscGain);
-    mainOscGain.connect(engineFilter);
-    engineOscMain.start();
-
-    engineOscSub = audioCtx.createOscillator();
-    engineOscSub.type = 'triangle';
-    engineOscSub.frequency.value = 25;
-    const subOscGain = audioCtx.createGain();
-    subOscGain.gain.value = 0.72;
-    engineOscSub.connect(subOscGain);
-    subOscGain.connect(engineFilter);
-    engineOscSub.start();
-
-    // Delikatny szmer wydechu i opon na szutrze
-    const exhaustNoise = audioCtx.createBufferSource();
-    exhaustNoise.buffer = noiseBuffer;
-    exhaustNoise.loop = true;
-    const exhaustFilter = audioCtx.createBiquadFilter();
-    exhaustFilter.type = 'bandpass';
-    exhaustFilter.frequency.value = 140;
-    exhaustFilter.Q.value = 1.2;
-    engineNoiseGain = audioCtx.createGain();
-    engineNoiseGain.gain.value = 0.04;
-    exhaustNoise.connect(exhaustFilter);
-    exhaustFilter.connect(engineNoiseGain);
-    engineNoiseGain.connect(engineGain);
-    exhaustNoise.start();
+    loadEngineSample();
+    loadAirReleaseSample();
 
     // --- 2. Szyna radia Lo-Fi (ciepły filtr lowpass + delikatny trzask winylu) ---
     lofiFilter = audioCtx.createBiquadFilter();
@@ -581,6 +568,21 @@ export function createEffects({
     snowCrunchFilter.connect(snowCrunchGain);
     snowCrunchGain.connect(foleyGain);
     snowSrc.start();
+
+    // Poślizg i szorowanie opon po oblodzonej drodze (Wysoka Grań / Alpejski Zakręt)
+    const iceSrc = audioCtx.createBufferSource();
+    iceSrc.buffer = noiseBuffer;
+    iceSrc.loop = true;
+    iceSkidFilter = audioCtx.createBiquadFilter();
+    iceSkidFilter.type = 'bandpass';
+    iceSkidFilter.frequency.value = 1650;
+    iceSkidFilter.Q.value = 2.6;
+    iceSkidGain = audioCtx.createGain();
+    iceSkidGain.gain.value = 0;
+    iceSrc.connect(iceSkidFilter);
+    iceSkidFilter.connect(iceSkidGain);
+    iceSkidGain.connect(foleyGain);
+    iceSrc.start();
 
     // Elektryczny silnik wyciągarki (aktywny podczas przytrzymania F)
     winchOsc = audioCtx.createOscillator();
@@ -1299,45 +1301,195 @@ export function createEffects({
   };
   vehicle.chassisBody.addEventListener('collide', onChassisCollide);
 
-  // --- Aktualizacja dźwięku silnika na podstawie prędkości i obciążenia ---
-  function updateEngineSound() {
-    if (!audioCtx || !engineOscMain || !engineFilter) return;
+  /**
+   * Zapewnia zapasowy, ciepły bufor 4-cylindrowego silnika terenówki w pamięci,
+   * gdy plik public/sounds/engine.mp3 nie został jeszcze dodany — korzysta z dokładnie
+   * tego samego toru (AudioBufferSourceNode loop + playbackRate + lowpass + 4 biegi).
+   */
+  function createFallbackEngineBuffer(ctx) {
+    const sampleRate = ctx.sampleRate;
+    const baseFreq = 52; // Hz (wygładzony bazowy ton diesla 4x4)
+    const cycles = 104; // dokładnie całkowita liczba cykli -> idealnie bezszwowa pętla 2.0 s!
+    const length = Math.round((cycles / baseFreq) * sampleRate);
+    const buffer = ctx.createBuffer(1, length, sampleRate);
+    const data = buffer.getChannelData(0);
+
+    let lpNoise = 0;
+    for (let i = 0; i < length; i++) {
+      const t = i / sampleRate;
+      const phase = 2 * Math.PI * baseFreq * t;
+      // Bogate, ciepłe harmoniczne starego 4-cylindrowego diesla + subtelny puls spalania
+      const pulse = 0.72 + 0.28 * Math.sin(phase * 0.5);
+      const tone =
+        Math.sin(phase) * 0.45 +
+        Math.sin(phase * 2 + 0.4) * 0.3 +
+        Math.sin(phase * 3 + 1.1) * 0.16 +
+        Math.sin(phase * 4 + 0.2) * 0.09 +
+        Math.sin(phase * 0.5) * 0.25;
+      lpNoise = lpNoise * 0.92 + (Math.random() * 2 - 1) * 0.08;
+      data[i] = Math.tanh((tone * pulse + lpNoise * 0.35) * 1.15) * 0.65;
+    }
+    return buffer;
+  }
+
+  function startEngineBuffer(audioBuffer) {
+    if (!audioCtx || audioCtx.state === 'closed') return;
+    const source = audioCtx.createBufferSource();
+    source.buffer = audioBuffer;
+    source.loop = true;
+    // Przytnij minimalny margines ramki MP3 na końcach pętli (brak kliknięcia przy zapętleniu)
+    if (audioBuffer.duration > 2.5) {
+      source.loopStart = 0.015;
+      source.loopEnd = audioBuffer.duration - 0.025;
+    }
+    source.playbackRate.value = 0.75;
+    source.connect(engineFilter);
+    source.start(0, source.loopStart || 0);
+
+    engineSource = source;
+    engineSampleLoaded = true;
+  }
+
+  async function loadEngineSample() {
+    if (!audioCtx) return;
+    const url = '/sounds/engine.mp3';
+
+    try {
+      if (typeof fetch === 'undefined') {
+        throw new Error('Brak API fetch w tym środowisku');
+      }
+
+      const response = await fetch(url);
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} (${response.statusText})`);
+      }
+
+      const contentType = response.headers.get('content-type') || '';
+      if (contentType.includes('text/html')) {
+        throw new Error(
+          'Plik nie istnieje (umieść własny plik w public/sounds/engine.mp3)'
+        );
+      }
+
+      const arrayBuffer = await response.arrayBuffer();
+      const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+      startEngineBuffer(audioBuffer);
+    } catch (err) {
+      console.warn(
+        `[Audio] Nie udało się załadować ${url} (${err.message || err}) — uruchomiono zapasową próbkę silnika. Wrzuć plik do public/sounds/engine.mp3, aby użyć prawdziwego nagrania.`
+      );
+      if (audioCtx && audioCtx.state !== 'closed') {
+        startEngineBuffer(createFallbackEngineBuffer(audioCtx));
+      }
+    }
+  }
+
+  async function loadAirReleaseSample() {
+    if (!audioCtx || typeof fetch === 'undefined') return;
+    const url = '/sounds/air_release.mp3';
+    try {
+      const response = await fetch(url);
+      if (!response.ok) return;
+      const contentType = response.headers.get('content-type') || '';
+      if (contentType.includes('text/html')) return;
+      const arrayBuffer = await response.arrayBuffer();
+      if (!audioCtx || audioCtx.state === 'closed') return;
+      airReleaseBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+    } catch (err) {
+      console.warn(`[Audio] Nie udało się załadować ${url}:`, err);
+    }
+  }
+
+  // --- Aktualizacja symulacji 4-biegowej skrzyni, RPM i próbki silnika ---
+  function updateEngineSound(delta) {
+    if (!audioCtx || !engineFilter || !engineGain) return;
 
     const now = audioCtx.currentTime;
     // Gdy auto płonie, silnik gaśnie
     if (vehicle.isWrecked && vehicle.isWrecked()) {
       engineGain.gain.setTargetAtTime(0.0001, now, 0.25);
-      engineNoiseGain.gain.setTargetAtTime(0.0001, now, 0.2);
       return;
     }
 
-    const speed = vehicle.chassisBody.velocity.length(); // m/s (0..15)
+    const speedKmh = vehicle.chassisBody.velocity.length() * 3.6;
     const inLowRange = Boolean(
       vehicle.getCrawlerMode && vehicle.getCrawlerMode()
     );
-    const speedNorm = Math.min(1, speed / (inLowRange ? 4.5 : 15.0));
-    const throttleActive =
-      vehicle.input.forward || vehicle.input.backward ? 1 : 0;
+    const isThrottlePressed = Boolean(
+      vehicle.input.forward || vehicle.input.backward
+    );
 
-    // W trybie 4x4 LOW (reduktor) silnik pracuje wyższym przełożeniem z głębszym pomrukiem przy małej prędkości
-    const mainFreq =
-      (inLowRange ? 50 : 44) +
-      speedNorm * (inLowRange ? 68 : 88) +
-      throttleActive * (inLowRange ? 20 : 14);
-    const subFreq = mainFreq * 0.5;
-    const cutoff =
-      (inLowRange ? 185 : 155) +
-      speedNorm * (inLowRange ? 360 : 460) +
-      throttleActive * 170;
+    // 1. Prosta 4-biegowa skrzynia z histerezą (w trybie 4L reduktor trzyma niskie biegi 1–2)
+    const maxGearIndex = inLowRange ? 1 : GEAR_RANGES.length - 1;
+    const effectiveSpeed = inLowRange ? speedKmh * 2.1 : speedKmh;
+
+    if (currentGear > maxGearIndex) {
+      currentGear = maxGearIndex;
+    }
+
+    const gearCfg = GEAR_RANGES[currentGear];
+    if (currentGear < maxGearIndex && effectiveSpeed > gearCfg.up && isThrottlePressed) {
+      currentGear++;
+      shiftDipTimer = 0.22; // krótki spadek obrotów i odjęcie gazu przy wrzuceniu wyższego biegu
+    } else if (currentGear > 0 && effectiveSpeed < gearCfg.down) {
+      currentGear--;
+    }
+
+    if (shiftDipTimer > 0) {
+      shiftDipTimer = Math.max(0, shiftDipTimer - delta);
+    }
+
+    // 2. Wyliczenie docelowego znormalizowanego RPM (0 = bieg jałowy, 1 = wysokie obroty)
+    const activeGear = GEAR_RANGES[currentGear];
+    const gearSpan = Math.max(1, activeGear.max - activeGear.min);
+    const speedInGearNorm = THREE.MathUtils.clamp(
+      (effectiveSpeed - activeGear.min) / gearSpan,
+      0,
+      1
+    );
+
+    const isShifting = shiftDipTimer > 0;
+    const targetThrottleLoad = isThrottlePressed && !isShifting ? 1.0 : 0.0;
+    const loadAlpha = 1 - Math.exp(-(targetThrottleLoad > smoothedThrottleLoad ? 7.0 : 4.5) * delta);
+    smoothedThrottleLoad = THREE.MathUtils.lerp(
+      smoothedThrottleLoad,
+      targetThrottleLoad,
+      loadAlpha
+    );
+
+    // RPM z prędkości na biegu + podbicie od obciążenia gazem (np. wspinaczka pod górę)
+    let targetRpm =
+      (currentGear === 0 ? 0.0 : 0.22) +
+      speedInGearNorm * (currentGear === 0 ? 0.86 : 0.68) +
+      smoothedThrottleLoad * 0.16;
+
+    if (isShifting) {
+      targetRpm *= 0.72; // wyczuwalny lekki spadek obrotów przy zmianie biegu
+    }
+    targetRpm = THREE.MathUtils.clamp(targetRpm, 0, 1);
+
+    const rpmSmoothRate = targetRpm > currentRpmNorm ? 7.5 : 4.5;
+    currentRpmNorm = THREE.MathUtils.lerp(
+      currentRpmNorm,
+      targetRpm,
+      1 - Math.exp(-rpmSmoothRate * delta)
+    );
+
+    // 3. Mapowanie RPM na playbackRate (0.75..1.6), filtr lowpass (350..1800 Hz) oraz głośność
+    const playbackRate = THREE.MathUtils.lerp(0.75, 1.6, currentRpmNorm);
+    const filterCutoff = THREE.MathUtils.clamp(
+      350 + currentRpmNorm * 950 + smoothedThrottleLoad * 500,
+      350,
+      1800
+    );
     const gainLevel =
-      (0.11 + speedNorm * 0.075 + throttleActive * 0.045) * engineVolume;
-    const noiseLevel = (0.025 + speedNorm * 0.095) * engineVolume;
+      (0.62 + currentRpmNorm * 0.24 + smoothedThrottleLoad * 0.34) * engineVolume;
 
-    engineOscMain.frequency.setTargetAtTime(mainFreq, now, 0.08);
-    engineOscSub.frequency.setTargetAtTime(subFreq, now, 0.08);
-    engineFilter.frequency.setTargetAtTime(cutoff, now, 0.09);
-    engineGain.gain.setTargetAtTime(gainLevel, now, 0.08);
-    engineNoiseGain.gain.setTargetAtTime(noiseLevel, now, 0.1);
+    if (engineSource && engineSampleLoaded) {
+      engineSource.playbackRate.setTargetAtTime(playbackRate, now, 0.06);
+    }
+    engineFilter.frequency.setTargetAtTime(filterCutoff, now, 0.07);
+    engineGain.gain.setTargetAtTime(gainLevel, now, 0.07);
   }
 
   // --- Sterowanie wyciszeniem (M), głośnością kanałów oraz wyborem utworu w radiu Lo-Fi ---
@@ -1623,6 +1775,18 @@ export function createEffects({
       now,
       0.1
     );
+
+    // Dźwięk poślizgu i tarcia bieżnika o gołoledź
+    if (iceSkidGain && iceSkidFilter) {
+      const slip = snowState.iceSlipIntensity || 0;
+      const skidVol = slip > 0.08 ? Math.min(0.24, slip * 0.22) : 0;
+      iceSkidGain.gain.setTargetAtTime(skidVol, now, 0.07);
+      iceSkidFilter.frequency.setTargetAtTime(
+        1300 + slip * 1100,
+        now,
+        0.08
+      );
+    }
   }
 
   function update(delta, waterState = null, isWinchReeling = false, snowState = null) {
@@ -1630,7 +1794,7 @@ export function createEffects({
     updateVehicleFoley(delta);
 
     if (isAudioStarted && audioCtx && audioCtx.state === 'running' && !isMuted) {
-      updateEngineSound();
+      updateEngineSound(delta);
       updateFireAudio(delta);
       updateWaterAudio(waterState);
       updateSnowAudio(snowState);
@@ -1678,23 +1842,42 @@ export function createEffects({
       pump.start(now + 0.05);
       pump.stop(now + 0.92);
     } else {
-      // 2. Spuszczanie powietrza z poduszek (przyjemny syk „psssshh”)
-      const src = audioCtx.createBufferSource();
-      src.buffer = noiseBuffer;
-      const bp = audioCtx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(2200, now + 0.04);
-      bp.frequency.exponentialRampToValueAtTime(780, now + 0.62);
-      bp.Q.value = 1.4;
-      const hg = audioCtx.createGain();
-      hg.gain.setValueAtTime(0.0001, now + 0.04);
-      hg.gain.linearRampToValueAtTime(0.22, now + 0.1);
-      hg.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
-      src.connect(bp);
-      bp.connect(hg);
-      hg.connect(foleyGain);
-      src.start(now + 0.04);
-      src.stop(now + 0.68);
+      // 2. Realistyczne spuszczanie ciśnienia z pneumatyki (autobusowe / ciężarówkowe „PSSSSSHHH!”)
+      if (airReleaseBuffer) {
+        const src = audioCtx.createBufferSource();
+        src.buffer = airReleaseBuffer;
+        src.playbackRate.value = 0.96 + Math.random() * 0.08;
+        const releaseGain = audioCtx.createGain();
+        releaseGain.gain.setValueAtTime(0.62, now + 0.02);
+        src.connect(releaseGain);
+        releaseGain.connect(foleyGain);
+        // Pomijamy 0.15 s początkowej ciszy z próbki, żeby zawór syknął od razu po kliknięciu
+        const startOffset = airReleaseBuffer.duration > 0.3 ? 0.15 : 0;
+        src.start(now + 0.02, startOffset);
+      } else {
+        // Zapasowy syk pneumatyczny, gdyby próbka jeszcze się dekodowała
+        const src = audioCtx.createBufferSource();
+        src.buffer = noiseBuffer;
+        const hp = audioCtx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(1400, now + 0.03);
+        hp.frequency.exponentialRampToValueAtTime(520, now + 0.95);
+        const bp = audioCtx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(3400, now + 0.03);
+        bp.frequency.exponentialRampToValueAtTime(1150, now + 0.95);
+        bp.Q.value = 0.9;
+        const hg = audioCtx.createGain();
+        hg.gain.setValueAtTime(0.0001, now + 0.03);
+        hg.gain.linearRampToValueAtTime(0.55, now + 0.07);
+        hg.gain.exponentialRampToValueAtTime(0.0001, now + 1.0);
+        src.connect(hp);
+        hp.connect(bp);
+        bp.connect(hg);
+        hg.connect(foleyGain);
+        src.start(now + 0.03);
+        src.stop(now + 1.05);
+      }
     }
   }
 
@@ -1748,6 +1931,13 @@ export function createEffects({
     getRadioVolume: () => radioVolume,
     dispose() {
       vehicle.chassisBody.removeEventListener('collide', onChassisCollide);
+      if (engineSource) {
+        try {
+          engineSource.stop();
+        } catch {
+          // już zatrzymany
+        }
+      }
       if (typeof window !== 'undefined') {
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('pointerdown', onFirstGesture);

@@ -92,9 +92,10 @@ function createVehicleFireSystem(scene, chassisMesh) {
   const flameCount = 80;
   const smokeCount = 56;
 
-  // 1. Migoczące światło ambientowe ognia rozświetlające auto i pobliski las
+  // 1. Migoczące światło ambientowe ognia (zawsze visible = true, wygaszane przez intensity = 0,
+  // żeby uniknąć rekompilacji shaderów Three.js w momencie zapłonu)
   const fireLight = new THREE.PointLight(0xff5e17, 0, 40, 1.42);
-  fireLight.visible = false;
+  fireLight.visible = true;
   fireLight.castShadow = false;
   scene.add(fireLight);
 
@@ -259,7 +260,6 @@ function createVehicleFireSystem(scene, chassisMesh) {
     intensityRamp = 0;
 
     const origin = computeHoodOrigin();
-    fireLight.visible = true;
     fireLight.intensity = 0;
     fireLight.position.set(origin.x, origin.y + 1.1, origin.z);
 
@@ -284,7 +284,6 @@ function createVehicleFireSystem(scene, chassisMesh) {
     active = false;
     burnTime = 0;
     intensityRamp = 0;
-    fireLight.visible = false;
     fireLight.intensity = 0;
     hoodFireCore.visible = false;
     flamePoints.visible = false;
@@ -402,6 +401,118 @@ function enableShadows(object) {
       child.receiveShadow = true;
     }
   });
+}
+
+/**
+ * Tworzy proceduralną tarczę retro zegara (prędkościomierz, obrotomierz lub paliwo/temp)
+ * w ciepłej bursztynowej stylistyce lat 80./90.
+ */
+function createGaugeDialTexture(mode = 'speed') {
+  if (typeof document === 'undefined') return null;
+
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const cx = size / 2;
+  const cy = size / 2;
+
+  ctx.fillStyle = '#14110e';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 62, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#ff9933';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 57, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Skala podziałki od dołu-lewo (135°) do dołu-prawo (405°)
+  const ticks = mode === 'aux' ? 7 : 11;
+  for (let i = 0; i < ticks; i++) {
+    const t = i / (ticks - 1);
+    const ang = (135 + t * 270) * (Math.PI / 180);
+    const isMajor = i % 2 === 0;
+    const r0 = isMajor ? 40 : 45;
+    const r1 = 53;
+    ctx.strokeStyle =
+      mode === 'rpm' && t > 0.78 ? '#ff4422' : isMajor ? '#ffbb55' : '#cc7a28';
+    ctx.lineWidth = isMajor ? 3 : 2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+    ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#ffb85c';
+  ctx.font = 'bold 14px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (mode === 'speed') {
+    ctx.fillText('KM/H', cx, cy + 28);
+  } else if (mode === 'rpm') {
+    ctx.fillText('RPM', cx, cy + 28);
+  } else {
+    ctx.fillText('F / T', cx, cy + 26);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Tworzy proceduralną teksturę złożonej papierowej mapy szlaku górskiego.
+ */
+function createTrailMapTexture() {
+  if (typeof document === 'undefined') return null;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#dfd3b4';
+  ctx.fillRect(0, 0, 128, 96);
+
+  // Linie zagięcia mapy
+  ctx.strokeStyle = 'rgba(90, 72, 48, 0.28)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(42, 0);
+  ctx.lineTo(42, 96);
+  ctx.moveTo(86, 0);
+  ctx.lineTo(86, 96);
+  ctx.stroke();
+
+  // Warstwice terenu
+  ctx.strokeStyle = 'rgba(130, 104, 68, 0.55)';
+  ctx.lineWidth = 1.5;
+  for (let r = 12; r <= 44; r += 10) {
+    ctx.beginPath();
+    ctx.ellipse(68, 48, r * 1.2, r * 0.72, -0.25, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Czerwona linia górskiej trasy
+  ctx.strokeStyle = '#c43022';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(14, 78);
+  ctx.quadraticCurveTo(42, 58, 56, 36);
+  ctx.quadraticCurveTo(82, 16, 112, 24);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 /**
@@ -691,9 +802,59 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
   }
 
   // =========================================================================
-  // 4. KABINA: WNĘTRZE (FOTELE, DESKA, KIEROWNICA) + SŁUPKI + PÓŁPRZEZROCZYSTE SZYBY
+  // 4. KABINA: SZCZEGÓŁOWE OLDSCHOOLOWE WNĘTRZE (LATA 80./90.) + SŁUPKI + SZYBY
   // =========================================================================
   const interiorGroup = new THREE.Group();
+
+  const headlinerMat = new THREE.MeshStandardMaterial({
+    color: 0x4c463f, // ciemniejsza, przytulna podsufitka (nie przepala się od światła kabiny)
+    roughness: 0.92,
+    metalness: 0.02,
+  });
+  const dashTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x2c3035,
+    roughness: 0.75,
+    metalness: 0.16,
+  });
+  const dialGlowAmberMat = new THREE.MeshStandardMaterial({
+    color: 0xffb355,
+    emissive: 0xff9933,
+    emissiveIntensity: 1.55,
+    roughness: 0.3,
+  });
+  const needleMat = new THREE.MeshStandardMaterial({
+    color: 0xff4824,
+    emissive: 0xff3b18,
+    emissiveIntensity: 1.4,
+    roughness: 0.3,
+  });
+  const ledGreenMat = new THREE.MeshStandardMaterial({
+    color: 0x55ff88,
+    emissive: 0x33ee66,
+    emissiveIntensity: 2.0,
+    roughness: 0.25,
+  });
+  const ledAmberMat = new THREE.MeshStandardMaterial({
+    color: 0xffaa33,
+    emissive: 0xff9218,
+    emissiveIntensity: 1.9,
+    roughness: 0.25,
+  });
+  const mugEnamelMat = new THREE.MeshStandardMaterial({
+    color: 0xd9d2c0, // emaliowany kubek kempingowy
+    roughness: 0.34,
+    metalness: 0.12,
+  });
+  const coffeeMat = new THREE.MeshStandardMaterial({
+    color: 0x23130a, // ciemna kawa w kubku
+    roughness: 0.18,
+    metalness: 0.05,
+  });
+  const pineCharmMat = new THREE.MeshStandardMaterial({
+    color: 0x2d6a3e, // filcowa zielona choinka na lusterku
+    roughness: 0.92,
+    metalness: 0.02,
+  });
 
   // Podłoga kabiny i tunel środkowy
   const cabinFloor = new THREE.Mesh(
@@ -703,80 +864,522 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
   cabinFloor.position.set(0, 0.5, 0.66);
   interiorGroup.add(cabinFloor);
 
-  // Deska rozdzielcza + daszek zegarów po stronie kierowcy (lewa strona = -X)
+  const centerTunnel = new THREE.Mesh(
+    new THREE.BoxGeometry(0.28, 0.14, 0.78),
+    interiorMat
+  );
+  centerTunnel.position.set(0, 0.56, 0.08);
+  interiorGroup.add(centerTunnel);
+
+  // Obniżony moduł deski rozdzielczej, zegarów, kierownicy i konsoli (-0.145 m),
+  // żeby z fotela kierowcy był szeroki, wyraźny widok na maskę i drogę przed autem!
+  const dashAssembly = new THREE.Group();
+  dashAssembly.position.y = -0.145;
+  interiorGroup.add(dashAssembly);
+
+  // --- Kanciasta deska rozdzielcza lat 80./90. ---
   const dashboard = new THREE.Mesh(
-    new THREE.BoxGeometry(1.46, 0.24, 0.34),
+    new THREE.BoxGeometry(1.48, 0.24, 0.34),
     interiorMat
   );
-  dashboard.position.set(0, 0.68, -0.26);
-  interiorGroup.add(dashboard);
+  dashboard.position.set(0, 0.68, -0.28);
+  dashAssembly.add(dashboard);
 
-  const gaugePod = new THREE.Mesh(
-    new THREE.BoxGeometry(0.46, 0.1, 0.22),
+  // Górna półka / rant deski rozdzielczej
+  const dashTopPad = new THREE.Mesh(
+    new THREE.BoxGeometry(1.48, 0.035, 0.36),
+    rubberMat
+  );
+  dashTopPad.position.set(0, 0.805, -0.28);
+  dashAssembly.add(dashTopPad);
+
+  // Niższy, zgrabny daszek nad zegarami po stronie kierowcy (-X) — nie zasłania drogi
+  const binnacleBack = new THREE.Mesh(
+    new THREE.BoxGeometry(0.48, 0.115, 0.18),
     interiorMat
   );
-  gaugePod.position.set(-0.38, 0.82, -0.28);
-  interiorGroup.add(gaugePod);
+  binnacleBack.position.set(-0.36, 0.85, -0.35);
+  dashAssembly.add(binnacleBack);
 
-  // Dźwignia zmiany biegów + gałka reduktora
+  const binnacleHoodTop = new THREE.Mesh(
+    new THREE.BoxGeometry(0.5, 0.022, 0.23),
+    rubberMat
+  );
+  binnacleHoodTop.position.set(-0.36, 0.912, -0.31);
+  dashAssembly.add(binnacleHoodTop);
+
+  for (const side of [-1, 1]) {
+    const binnacleSide = new THREE.Mesh(
+      new THREE.BoxGeometry(0.022, 0.115, 0.21),
+      rubberMat
+    );
+    binnacleSide.position.set(-0.36 + side * 0.238, 0.852, -0.32);
+    dashAssembly.add(binnacleSide);
+  }
+
+  // --- 3 podświetlane bursztynowo zegary (prędkościomierz, obrotomierz, paliwo/temp) ---
+  const speedDialTex = createGaugeDialTexture('speed');
+  const rpmDialTex = createGaugeDialTexture('rpm');
+  const auxDialTex = createGaugeDialTexture('aux');
+
+  function buildAnalogGauge(gx, gy, gz, radius, dialTex, withNeedle = true) {
+    const gGroup = new THREE.Group();
+    gGroup.position.set(gx, gy, gz);
+
+    const bezel = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius + 0.008, radius + 0.008, 0.022, 16).rotateX(
+        Math.PI / 2
+      ),
+      steelMat
+    );
+    gGroup.add(bezel);
+
+    const faceMat = dialTex
+      ? new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: dialTex,
+          emissive: 0xff9933,
+          emissiveMap: dialTex,
+          emissiveIntensity: 1.5,
+          roughness: 0.3,
+        })
+      : dialGlowAmberMat;
+    const face = new THREE.Mesh(new THREE.CircleGeometry(radius, 16), faceMat);
+    face.position.z = 0.012;
+    gGroup.add(face);
+
+    let needlePivot = null;
+    if (withNeedle) {
+      needlePivot = new THREE.Group();
+      needlePivot.position.set(0, 0, 0.016);
+      const needle = new THREE.Mesh(
+        new THREE.BoxGeometry(0.006, radius * 0.78, 0.004),
+        needleMat
+      );
+      needle.position.y = radius * 0.34;
+      needlePivot.add(needle);
+
+      const cap = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.009, 0.009, 0.008, 8).rotateX(Math.PI / 2),
+        steelMat
+      );
+      needlePivot.add(cap);
+      gGroup.add(needlePivot);
+    }
+
+    dashAssembly.add(gGroup);
+    return { gGroup, faceMat, needlePivot };
+  }
+
+  const speedGauge = buildAnalogGauge(-0.44, 0.848, -0.258, 0.05, speedDialTex, true);
+  const rpmGauge = buildAnalogGauge(-0.315, 0.848, -0.258, 0.046, rpmDialTex, true);
+  const auxGauge = buildAnalogGauge(-0.21, 0.848, -0.258, 0.032, auxDialTex, true);
+  if (auxGauge.needlePivot) {
+    auxGauge.needlePivot.rotation.z = -0.65; // stabilny poziom paliwa/temperatury
+  }
+  const gaugeFaceMats = [speedGauge.faceMat, rpmGauge.faceMat, auxGauge.faceMat];
+
+  // Kratki nawiewu na desce rozdzielczej (lewa, środek, prawa)
+  for (const vx of [-0.66, 0.14, 0.62]) {
+    const ventFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(0.11, 0.07, 0.025),
+      rubberMat
+    );
+    ventFrame.position.set(vx, 0.74, -0.105);
+    dashAssembly.add(ventFrame);
+
+    for (let s = -1; s <= 1; s++) {
+      const fin = new THREE.Mesh(
+        new THREE.BoxGeometry(0.09, 0.008, 0.028),
+        steelMat
+      );
+      fin.position.set(vx, 0.74 + s * 0.018, -0.1);
+      dashAssembly.add(fin);
+    }
+  }
+
+  // Przełączniki kołyskowe i kontrolki na panelu środkowym deski
+  for (let i = 0; i < 4; i++) {
+    const sw = new THREE.Mesh(
+      new THREE.BoxGeometry(0.022, 0.032, 0.022),
+      steelMat
+    );
+    sw.position.set(-0.07 + i * 0.034, 0.755, -0.105);
+    dashAssembly.add(sw);
+  }
+  const dashLed1 = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.014), ledGreenMat);
+  dashLed1.position.set(-0.07, 0.785, -0.106);
+  dashAssembly.add(dashLed1);
+  const dashLed2 = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.014), ledAmberMat);
+  dashLed2.position.set(-0.036, 0.785, -0.106);
+  dashAssembly.add(dashLed2);
+
+  // Stare radio CB / kasetowe w konsoli środkowej z diodami (zielona + pomarańczowa) i pokrętłami
+  const radioFace = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.1, 0.06),
+    dashTrimMat
+  );
+  radioFace.position.set(0.0, 0.67, -0.1);
+  dashAssembly.add(radioFace);
+
+  const cassetteSlot = new THREE.Mesh(
+    new THREE.BoxGeometry(0.11, 0.022, 0.015),
+    rubberMat
+  );
+  cassetteSlot.position.set(-0.015, 0.682, -0.068);
+  dashAssembly.add(cassetteSlot);
+
+  const radioScale = new THREE.Mesh(
+    new THREE.BoxGeometry(0.12, 0.018, 0.012),
+    ledAmberMat
+  );
+  radioScale.position.set(-0.015, 0.652, -0.068);
+  dashAssembly.add(radioScale);
+
+  const cbGreenLed = new THREE.Mesh(
+    new THREE.SphereGeometry(0.008, 6, 6),
+    ledGreenMat
+  );
+  cbGreenLed.position.set(0.085, 0.692, -0.066);
+  dashAssembly.add(cbGreenLed);
+
+  const cbAmberLed = new THREE.Mesh(
+    new THREE.SphereGeometry(0.008, 6, 6),
+    ledAmberMat
+  );
+  cbAmberLed.position.set(0.085, 0.668, -0.066);
+  dashAssembly.add(cbAmberLed);
+
+  for (const kx of [-0.095, 0.062]) {
+    const knob = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.013, 0.014, 0.024, 8).rotateX(Math.PI / 2),
+      steelMat
+    );
+    knob.position.set(kx, 0.652, -0.062);
+    dashAssembly.add(knob);
+  }
+
+  // Schowek po stronie pasażera (+X) z klamką + terenowy uchwyt pasażera (grab handle)
+  const glovebox = new THREE.Mesh(
+    new THREE.BoxGeometry(0.46, 0.14, 0.024),
+    dashTrimMat
+  );
+  glovebox.position.set(0.42, 0.655, -0.105);
+  dashAssembly.add(glovebox);
+
+  const gloveLatch = new THREE.Mesh(
+    new THREE.BoxGeometry(0.075, 0.02, 0.025),
+    chromeMat
+  );
+  gloveLatch.position.set(0.42, 0.705, -0.092);
+  dashAssembly.add(gloveLatch);
+
+  // Terenowy uchwyt dla pasażera nad schowkiem
+  const grabBar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.015, 0.015, 0.34, 8).rotateZ(Math.PI / 2),
+    rubberMat
+  );
+  grabBar.position.set(0.41, 0.768, -0.062);
+  dashAssembly.add(grabBar);
+  for (const gx of [0.26, 0.56]) {
+    const stand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.013, 0.013, 0.065, 6).rotateX(Math.PI / 2),
+      steelMat
+    );
+    stand.position.set(gx, 0.768, -0.092);
+    dashAssembly.add(stand);
+  }
+
+  // --- Konsola środkowa: główny drążek zmiany biegów + mniejszy drążek reduktora 4L ---
+  const shifterBoot = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.032, 0.06, 0.06, 8),
+    rubberMat
+  );
+  shifterBoot.position.set(-0.04, 0.61, 0.03);
+  interiorGroup.add(shifterBoot);
+
   const shifterStick = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.015, 0.015, 0.26, 6),
+    new THREE.CylinderGeometry(0.012, 0.014, 0.24, 6),
     steelMat
   );
-  shifterStick.position.set(0, 0.64, 0.02);
+  shifterStick.position.set(-0.04, 0.71, 0.05);
   shifterStick.rotation.x = 0.18;
   interiorGroup.add(shifterStick);
 
   const shifterKnob = new THREE.Mesh(
-    new THREE.SphereGeometry(0.035, 8, 6),
+    new THREE.SphereGeometry(0.03, 8, 6),
     rubberMat
   );
-  shifterKnob.position.set(0, 0.77, 0.04);
+  shifterKnob.position.set(-0.04, 0.825, 0.072);
   interiorGroup.add(shifterKnob);
 
-  // Kolumna i koło kierownicy (po lewej stronie)
-  const steeringGroup = new THREE.Group();
-  steeringGroup.position.set(-0.38, 0.78, -0.08);
-  steeringGroup.rotation.x = -0.35;
+  // Mniejszy drążek reduktora 4x4 LOW (przechyla się przy włączeniu [G]!)
+  const transferPivot = new THREE.Group();
+  transferPivot.position.set(0.07, 0.6, -0.01);
+  const transferStick = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.01, 0.012, 0.17, 6),
+    steelMat
+  );
+  transferStick.position.y = 0.085;
+  transferPivot.add(transferStick);
+  const transferKnob = new THREE.Mesh(
+    new THREE.SphereGeometry(0.024, 8, 6),
+    shackleMat
+  );
+  transferKnob.position.y = 0.175;
+  transferPivot.add(transferKnob);
+  interiorGroup.add(transferPivot);
+
+  // --- Działająca 3-ramienna kierownica (obniżona w dashAssembly, nie zasłania drogi!) ---
+  const steeringColumnGroup = new THREE.Group();
+  steeringColumnGroup.position.set(-0.36, 0.79, -0.06);
+  steeringColumnGroup.rotation.x = -0.34;
 
   const steeringCol = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.026, 0.026, 0.24, 8),
+    new THREE.CylinderGeometry(0.024, 0.028, 0.25, 8).rotateX(Math.PI / 2),
     steelMat
   );
-  steeringCol.rotation.x = Math.PI / 2;
-  steeringCol.position.set(0, 0, -0.12);
-  steeringGroup.add(steeringCol);
+  steeringCol.position.set(0, 0, -0.13);
+  steeringColumnGroup.add(steeringCol);
+
+  // Dźwignie kierunkowskazów i wycieraczek za kierownicą
+  for (const side of [-1, 1]) {
+    const stalk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0065, 0.0065, 0.1, 6).rotateZ(Math.PI / 2),
+      rubberMat
+    );
+    stalk.position.set(side * 0.062, 0.012, -0.055);
+    stalk.rotation.z = side * 0.18;
+    steeringColumnGroup.add(stalk);
+  }
+
+  // Obracany wirnik samej kierownicy (3 ramiona + wieniec + klakson)
+  const steeringWheelRotor = new THREE.Group();
 
   const steeringRim = new THREE.Mesh(
-    new THREE.TorusGeometry(0.145, 0.018, 8, 16),
+    new THREE.TorusGeometry(0.136, 0.016, 8, 20),
     rubberMat
   );
-  steeringGroup.add(steeringRim);
+  steeringWheelRotor.add(steeringRim);
 
   const steeringHub = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.036, 0.036, 0.03, 8),
+    new THREE.CylinderGeometry(0.04, 0.044, 0.034, 10).rotateX(Math.PI / 2),
     interiorMat
   );
-  steeringHub.rotation.x = Math.PI / 2;
-  steeringGroup.add(steeringHub);
+  steeringWheelRotor.add(steeringHub);
 
-  const steeringSpokeH = new THREE.Mesh(
-    new THREE.BoxGeometry(0.28, 0.022, 0.018),
+  const hornCap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.024, 0.024, 0.01, 10).rotateX(Math.PI / 2),
+    chromeMat
+  );
+  hornCap.position.z = 0.018;
+  steeringWheelRotor.add(hornCap);
+
+  // 3 klasyczne metalowe ramiona kierownicy (lewe, prawe, dolne)
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(
+      new THREE.BoxGeometry(0.112, 0.02, 0.015),
+      steelMat
+    );
+    arm.position.set(side * 0.074, -0.01, -0.004);
+    arm.rotation.z = -side * 0.14;
+    steeringWheelRotor.add(arm);
+  }
+  const bottomSpoke = new THREE.Mesh(
+    new THREE.BoxGeometry(0.024, 0.115, 0.015),
     steelMat
   );
-  steeringGroup.add(steeringSpokeH);
+  bottomSpoke.position.set(0, -0.074, -0.004);
+  steeringWheelRotor.add(bottomSpoke);
 
-  const steeringSpokeV = new THREE.Mesh(
-    new THREE.BoxGeometry(0.024, 0.14, 0.018),
+  steeringColumnGroup.add(steeringWheelRotor);
+  dashAssembly.add(steeringColumnGroup);
+
+  // --- Cozy detal 1: Emaliowany kubek z gorącą kawą i subtelną parą na desce ---
+  const mugPos = new THREE.Vector3(0.04, 0.822, -0.24);
+  const mugGroup = new THREE.Group();
+  mugGroup.position.copy(mugPos);
+
+  const mugHolderRing = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.044, 0.046, 0.014, 10),
+    rubberMat
+  );
+  mugHolderRing.position.y = 0.007;
+  mugGroup.add(mugHolderRing);
+
+  const mugBody = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.037, 0.035, 0.078, 12),
+    mugEnamelMat
+  );
+  mugBody.position.y = 0.044;
+  mugGroup.add(mugBody);
+
+  const mugRim = new THREE.Mesh(
+    new THREE.TorusGeometry(0.036, 0.004, 6, 12).rotateX(Math.PI / 2),
     steelMat
   );
-  steeringSpokeV.position.set(0, -0.07, 0);
-  steeringGroup.add(steeringSpokeV);
+  mugRim.position.y = 0.083;
+  mugGroup.add(mugRim);
 
-  interiorGroup.add(steeringGroup);
+  const mugHandle = new THREE.Mesh(
+    new THREE.TorusGeometry(0.022, 0.0055, 6, 10),
+    mugEnamelMat
+  );
+  mugHandle.position.set(0.042, 0.045, 0);
+  mugGroup.add(mugHandle);
+
+  const coffeeLiquid = new THREE.Mesh(
+    new THREE.CircleGeometry(0.033, 12).rotateX(-Math.PI / 2),
+    coffeeMat
+  );
+  coffeeLiquid.position.y = 0.076;
+  mugGroup.add(coffeeLiquid);
+
+  // Subtelna, powolna para unosząca się znad gorącej kawy (7 małych półprzezroczystych obłoczków)
+  const steamGeo = new THREE.DodecahedronGeometry(0.013, 0);
+  const coffeeSteamPuffs = [];
+  for (let i = 0; i < 7; i++) {
+    const sMat = new THREE.MeshBasicMaterial({
+      color: 0xe6e0d4,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const puff = new THREE.Mesh(steamGeo, sMat);
+    mugGroup.add(puff);
+    coffeeSteamPuffs.push({
+      mesh: puff,
+      mat: sMat,
+      phase: i / 7,
+      seed: i * 1.63,
+    });
+  }
+  dashAssembly.add(mugGroup);
+
+  // --- Cozy detal 2: Złożona papierowa mapa szlaku na desce + czerwona latarka na fotelu pasażera ---
+  const mapTex = createTrailMapTexture();
+  const mapMat = new THREE.MeshStandardMaterial({
+    color: mapTex ? 0xffffff : 0xdfd3b4,
+    map: mapTex || null,
+    roughness: 0.92,
+    metalness: 0.0,
+  });
+  const foldedMap = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.009, 0.16),
+    mapMat
+  );
+  foldedMap.position.set(0.42, 0.827, -0.26);
+  foldedMap.rotation.y = -0.22;
+  dashAssembly.add(foldedMap);
+
+  // Mała czerwona latarka biwakowa leżąca na fotelu pasażera
+  const flashlightGroup = new THREE.Group();
+  flashlightGroup.position.set(0.36, 0.625, 0.22);
+  flashlightGroup.rotation.y = 0.45;
+  const flBody = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.022, 0.022, 0.18, 8).rotateX(Math.PI / 2),
+    shackleMat
+  );
+  flashlightGroup.add(flBody);
+  const flHead = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.032, 0.024, 0.045, 8).rotateX(Math.PI / 2),
+    rubberMat
+  );
+  flHead.position.z = -0.1;
+  flashlightGroup.add(flHead);
+  const flLens = new THREE.Mesh(
+    new THREE.CircleGeometry(0.026, 8).rotateY(Math.PI),
+    chromeMat
+  );
+  flLens.position.z = -0.124;
+  flashlightGroup.add(flLens);
+  interiorGroup.add(flashlightGroup);
+
+  // --- Podsufitka, osłony przeciwsłoneczne, lusterko wsteczne i dyndająca zawieszka ---
+  const headliner = new THREE.Mesh(
+    new THREE.BoxGeometry(1.5, 0.025, 2.26),
+    headlinerMat
+  );
+  headliner.position.set(0, 1.135, 0.66);
+  interiorGroup.add(headliner);
+
+  // Osłony przeciwsłoneczne po stronie kierowcy i pasażera (tuz przy podsufitce — nie ograniczają pola widzenia)
+  for (const vx of [-0.4, 0.4]) {
+    const visor = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.014, 0.085),
+      headlinerMat
+    );
+    visor.position.set(vx, 1.12, -0.415);
+    visor.rotation.x = 0.22;
+    interiorGroup.add(visor);
+  }
+
+  // Lusterko wsteczne wysoko przy górnej krawędzi przedniej szyby
+  const mirrorStalk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.008, 0.01, 0.055, 6),
+    steelMat
+  );
+  mirrorStalk.position.set(0, 1.105, -0.425);
+  mirrorStalk.rotation.x = 0.22;
+  interiorGroup.add(mirrorStalk);
+
+  const rvMirrorHousing = new THREE.Mesh(
+    new THREE.BoxGeometry(0.21, 0.046, 0.025),
+    rubberMat
+  );
+  rvMirrorHousing.position.set(0, 1.078, -0.41);
+  interiorGroup.add(rvMirrorHousing);
+
+  const rvMirrorGlass = new THREE.Mesh(
+    new THREE.BoxGeometry(0.19, 0.034, 0.008),
+    mirrorGlassMat
+  );
+  rvMirrorGlass.position.set(0, 1.078, -0.396);
+  interiorGroup.add(rvMirrorGlass);
+
+  // Dyndająca zawieszka pod lusterkiem wstecznym (filcowa choinka na krótkim sznurku — wahadło!)
+  const charmPivot = new THREE.Group();
+  charmPivot.position.set(0, 1.055, -0.41);
+
+  const charmString = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.002, 0.002, 0.048, 5),
+    headlinerMat
+  );
+  charmString.position.y = -0.024;
+  charmPivot.add(charmString);
+
+  // Mała low-poly choinka zapachowa (3 piętra + pień)
+  const charmTree = new THREE.Group();
+  charmTree.position.y = -0.075;
+  const tier1 = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.028, 4), pineCharmMat);
+  tier1.position.y = 0.02;
+  tier1.scale.z = 0.25;
+  charmTree.add(tier1);
+  const tier2 = new THREE.Mesh(new THREE.ConeGeometry(0.027, 0.032, 4), pineCharmMat);
+  tier2.position.y = 0.004;
+  tier2.scale.z = 0.25;
+  charmTree.add(tier2);
+  const tier3 = new THREE.Mesh(new THREE.ConeGeometry(0.033, 0.036, 4), pineCharmMat);
+  tier3.position.y = -0.013;
+  tier3.scale.z = 0.25;
+  charmTree.add(tier3);
+  const charmTrunk = new THREE.Mesh(
+    new THREE.BoxGeometry(0.01, 0.015, 0.007),
+    seatMat
+  );
+  charmTrunk.position.y = -0.035;
+  charmTree.add(charmTrunk);
+  charmPivot.add(charmTree);
+  interiorGroup.add(charmPivot);
+
+  // Bardzo subtelne, przytulne światło wewnętrzne nad deską (nie przepala sufitu!)
+  const cabinLight = new THREE.PointLight(0xffa44d, 0.22, 1.9, 2.0);
+  cabinLight.position.set(0, 0.85, -0.08);
+  cabinLight.castShadow = false;
+  interiorGroup.add(cabinLight);
 
   // Dwa przednie fotele (siedzisko + oparcie + zagłówek)
-  for (const sx of [-0.38, 0.38]) {
+  for (const sx of [-0.36, 0.36]) {
     const seatGroup = new THREE.Group();
     seatGroup.position.set(sx, 0.56, 0.28);
 
@@ -867,13 +1470,28 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
   rearHeader.position.set(0, 1.12, 1.8);
   group.add(rearHeader);
 
-  // Oddzielne półprzezroczyste szyby (przednia, boczne, tylna) — widać przez nie wnętrze kabiny
+  // Oddzielny materiał przedniej szyby (w trybie kokpitu subtelny, realistyczny połysk szkła)
+  const windshieldMat = glassMat.clone();
   const windshieldGlass = new THREE.Mesh(
-    new THREE.BoxGeometry(1.46, 0.58, 0.03),
-    glassMat
+    new THREE.BoxGeometry(1.46, 0.58, 0.024),
+    windshieldMat
   );
   windshieldGlass.position.set(0, 0.82, -0.48);
   group.add(windshieldGlass);
+
+  // Gumowa uszczelka przedniej szyby (wyraźnie zaznacza ramę szyby z wnętrza)
+  const gasketBottom = new THREE.Mesh(
+    new THREE.BoxGeometry(1.48, 0.028, 0.045),
+    rubberMat
+  );
+  gasketBottom.position.set(0, 0.54, -0.475);
+  group.add(gasketBottom);
+  const gasketTop = new THREE.Mesh(
+    new THREE.BoxGeometry(1.48, 0.024, 0.045),
+    rubberMat
+  );
+  gasketTop.position.set(0, 1.095, -0.475);
+  group.add(gasketTop);
 
   const rearWindowGlass = new THREE.Mesh(
     new THREE.BoxGeometry(1.46, 0.56, 0.03),
@@ -1701,6 +2319,19 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
     headlights,
     lightbarSpots,
     brakeGlowLight,
+    cockpit: {
+      windshieldGlass,
+      windshieldMat,
+      glassMat,
+      steeringWheelRotor,
+      speedNeedlePivot: speedGauge.needlePivot,
+      rpmNeedlePivot: rpmGauge.needlePivot,
+      gaugeFaceMats,
+      transferPivot,
+      charmPivot,
+      coffeeSteamPuffs,
+      cabinLight,
+    },
   };
 }
 
@@ -2065,8 +2696,41 @@ export function createVehicle({
     headlights,
     lightbarSpots,
     brakeGlowLight,
+    cockpit,
   } = buildChassisMesh();
   scene.add(chassisMesh);
+
+  let isCockpitMode = false;
+  let cockpitElapsed = 0;
+  let charmAngleX = 0;
+  let charmAngleZ = 0;
+  let charmVelX = 0;
+  let charmVelZ = 0;
+  let prevLocalVelX = 0;
+  let prevLocalVelZ = 0;
+  const tmpInvQuat = new THREE.Quaternion();
+  const tmpLocalVel = new THREE.Vector3();
+
+  function setCockpitMode(enabled) {
+    isCockpitMode = Boolean(enabled);
+    if (cockpit) {
+      // W trybie kokpitu zostawiamy subtelną, czystą szybę z delikatnym połyskiem (widać szkło, nie zasłania drogi)
+      cockpit.windshieldGlass.visible = true;
+      if (isCockpitMode) {
+        cockpit.windshieldMat.color.setHex(0x8bb6d4);
+        cockpit.windshieldMat.opacity = 0.11;
+        cockpit.windshieldMat.roughness = 0.05;
+        cockpit.windshieldMat.metalness = 0.18;
+        cockpit.glassMat.opacity = 0.24;
+      } else {
+        cockpit.windshieldMat.color.setHex(0x1e3240);
+        cockpit.windshieldMat.opacity = 0.54;
+        cockpit.windshieldMat.roughness = 0.12;
+        cockpit.windshieldMat.metalness = 0.25;
+        cockpit.glassMat.opacity = 0.54;
+      }
+    }
+  }
 
   let headlightsOn = true;
   let lightbarOn = false;
@@ -2152,6 +2816,18 @@ export function createVehicle({
       headlights[i].intensity = headlightsOn ? HEADLIGHT_INTENSITY : 0;
     }
     headlightMat.emissiveIntensity = headlightsOn ? 1.9 : 0.08;
+    if (cockpit) {
+      // Bardzo subtelne, przytulne światło wnętrza (nie prześwietla podsufitki) + bursztynowe zegary
+      cockpit.cabinLight.intensity = isWrecked
+        ? 0
+        : headlightsOn
+          ? 0.22
+          : 0.07;
+      const gaugeIntensity = isWrecked ? 0.05 : headlightsOn ? 1.45 : 0.55;
+      for (let i = 0; i < cockpit.gaugeFaceMats.length; i++) {
+        cockpit.gaugeFaceMats[i].emissiveIntensity = gaugeIntensity;
+      }
+    }
   }
 
   function setLightbar(enabled) {
@@ -2696,7 +3372,100 @@ export function createVehicle({
         .multiply(tempSpinQuat);
     }
 
-    // 3. Aktualizacja płomieni, dymu i światła ambientowego ognia (jeśli auto płonie)
+    // 3. Animacja wnętrza kabiny: kierownica, wskazówki zegarów, reduktor, para nad kawą i wahadło zawieszki
+    if (cockpit) {
+      cockpitElapsed += delta;
+      const safeDt = Math.max(0.001, Math.min(delta, 0.05));
+
+      // Obrót 3-ramiennej kierownicy zgodnie ze skrętem kół (lewo = CCW, prawo = CW)
+      cockpit.steeringWheelRotor.rotation.z = currentSteer * 7.6;
+
+      // Ruchoma wskazówka prędkościomierza (0..60 km/h) i obrotomierza
+      const speedKmhExact = chassisBody.velocity.length() * 3.6;
+      const speedFrac = THREE.MathUtils.clamp(speedKmhExact / 60, 0, 1);
+      if (cockpit.speedNeedlePivot) {
+        const targetSpeedAngle = 2.15 - speedFrac * 4.3;
+        cockpit.speedNeedlePivot.rotation.z = THREE.MathUtils.lerp(
+          cockpit.speedNeedlePivot.rotation.z,
+          targetSpeedAngle,
+          1 - Math.exp(-12 * safeDt)
+        );
+      }
+      if (cockpit.rpmNeedlePivot) {
+        const throttleBoost =
+          input.forward || input.backward ? 0.32 : 0.0;
+        const rpmFrac = THREE.MathUtils.clamp(
+          0.12 + ((speedKmhExact * (crawlerMode ? 2.1 : 1.0)) % 16) / 22 + throttleBoost,
+          0.08,
+          0.95
+        );
+        const targetRpmAngle = 2.15 - rpmFrac * 4.3;
+        cockpit.rpmNeedlePivot.rotation.z = THREE.MathUtils.lerp(
+          cockpit.rpmNeedlePivot.rotation.z,
+          targetRpmAngle,
+          1 - Math.exp(-9 * safeDt)
+        );
+      }
+
+      // Przechylenie małego drążka reduktora 4x4 LOW
+      cockpit.transferPivot.rotation.x = THREE.MathUtils.lerp(
+        cockpit.transferPivot.rotation.x,
+        crawlerMode ? -0.34 : 0.16,
+        1 - Math.exp(-10 * safeDt)
+      );
+
+      // Tłumione wahadło zawieszki na lusterku reagujące na przyspieszanie, hamowanie i skręty
+      tmpInvQuat.copy(chassisMesh.quaternion).invert();
+      tmpLocalVel
+        .set(
+          chassisBody.velocity.x,
+          chassisBody.velocity.y,
+          chassisBody.velocity.z
+        )
+        .applyQuaternion(tmpInvQuat);
+
+      const accelX = THREE.MathUtils.clamp(
+        (tmpLocalVel.x - prevLocalVelX) / safeDt,
+        -18,
+        18
+      );
+      const accelZ = THREE.MathUtils.clamp(
+        (tmpLocalVel.z - prevLocalVelZ) / safeDt,
+        -18,
+        18
+      );
+      prevLocalVelX = tmpLocalVel.x;
+      prevLocalVelZ = tmpLocalVel.z;
+
+      const stiffness = 24.0;
+      const damping = 3.2;
+      const idleMicro = Math.sin(cockpitElapsed * 19.5) * 0.08;
+
+      charmVelZ += (-stiffness * charmAngleZ - damping * charmVelZ - accelX * 1.15 + idleMicro) * safeDt;
+      charmVelX += (-stiffness * charmAngleX - damping * charmVelX + accelZ * 1.05) * safeDt;
+      charmAngleZ = THREE.MathUtils.clamp(charmAngleZ + charmVelZ * safeDt, -0.65, 0.65);
+      charmAngleX = THREE.MathUtils.clamp(charmAngleX + charmVelX * safeDt, -0.58, 0.58);
+
+      cockpit.charmPivot.rotation.set(charmAngleX, 0, charmAngleZ);
+
+      // Subtelna, powolna para unosząca się znad kubka z kawą
+      for (let i = 0; i < cockpit.coffeeSteamPuffs.length; i++) {
+        const sp = cockpit.coffeeSteamPuffs[i];
+        sp.phase = (sp.phase + safeDt * 0.34) % 1;
+        const t = sp.phase;
+        sp.mesh.position.set(
+          Math.sin(cockpitElapsed * 1.6 + sp.seed) * (0.008 + t * 0.02),
+          0.085 + t * 0.16,
+          Math.cos(cockpitElapsed * 1.3 + sp.seed) * (0.008 + t * 0.016)
+        );
+        const sc = 0.5 + t * 1.35;
+        sp.mesh.scale.setScalar(sc);
+        sp.mat.opacity =
+          t < 0.2 ? (t / 0.2) * 0.16 : Math.max(0, (1 - (t - 0.2) / 0.8) * 0.16);
+      }
+    }
+
+    // 4. Aktualizacja płomieni, dymu i światła ambientowego ognia (jeśli auto płonie)
     fire.update(delta);
   }
 
@@ -2736,6 +3505,8 @@ export function createVehicle({
     getCrawlerMode: () => crawlerMode,
     getLiftProgress: () => liftProgress,
     getIceFactor: () => currentAvgIce,
+    setCockpitMode,
+    isCockpitMode: () => isCockpitMode,
     setControlsEnabled,
     isControlsEnabled: () => controlsEnabled,
     dispose() {

@@ -446,9 +446,11 @@ export function createCheckpoints({ scene, getTerrainHeight, onCapture, onComple
   candleLight.castShadow = false;
   scene.add(candleLight);
 
+  // Zawsze visible = true (zmiana liczby widocznych PointLightów w Three.js wymusza
+  // synchroniczną rekompilację shaderów całej sceny — kontrolujemy je wyłącznie przez intensity = 0!)
   const departingLight = new THREE.PointLight(0xffa438, 0, 32, 1.5);
   departingLight.castShadow = false;
-  departingLight.visible = false;
+  departingLight.visible = true;
   scene.add(departingLight);
 
   const locations = getCheckpointLocations();
@@ -505,7 +507,6 @@ export function createCheckpoints({ scene, getTerrainHeight, onCapture, onComple
     completed = false;
     elapsed = 0;
     departingLightFade = 0;
-    departingLight.visible = false;
     departingLight.intensity = 0;
 
     for (let i = 0; i < shrines.length; i++) {
@@ -537,8 +538,7 @@ export function createCheckpoints({ scene, getTerrainHeight, onCapture, onComple
       const easedOut = departingLightFade * departingLightFade;
       // Lekkie, przytulne rozbłyśnięcie na początku i łagodne wygaśnięcie
       const swell = Math.sin(departingLightFade * Math.PI) * 8;
-      departingLight.intensity = easedOut * 26 + swell;
-      departingLight.visible = departingLightFade > 0.005;
+      departingLight.intensity = departingLightFade > 0.005 ? easedOut * 26 + swell : 0;
     }
 
     // Animacja płynnego zapalania świeczek, migotania płomieni i unoszących się iskier
@@ -613,7 +613,6 @@ export function createCheckpoints({ scene, getTerrainHeight, onCapture, onComple
         if (onComplete) onComplete();
       } else {
         departingLight.position.copy(candleLight.position);
-        departingLight.visible = true;
         departingLightFade = 1.0;
 
         placeActiveLight(activeIndex, true);

@@ -21,7 +21,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(
   60,
   window.innerWidth / window.innerHeight,
-  0.1,
+  0.04,
   1200
 );
 
@@ -477,6 +477,9 @@ function restartToModeSelect() {
 
   removeTrailerIfPresent();
   winch.detach();
+  if (cameraMode !== 'chase') {
+    setCameraMode('chase', false);
+  }
   alpineSnow.reset();
   vehicle.resetToStart();
   vehicle.setControlsEnabled(false);
@@ -630,12 +633,20 @@ function devTeleportToCheckpoint(index) {
     trailer.recoverBehindVehicle();
   }
   prevCarPosForDist.copy(vehicle.chassisMesh.position);
-  cameraState.yawOffset = 0;
-  cameraState.pitch = DEFAULT_PITCH;
-  computeChaseTargets(desiredCamPos, desiredLookAt);
-  camera.position.copy(desiredCamPos);
-  currentLookAt.copy(desiredLookAt);
-  camera.lookAt(currentLookAt);
+  if (cameraMode === 'cockpit') {
+    cockpitLookYaw = 0;
+    cockpitLookPitch = 0;
+    computeCockpitTarget(desiredCamPos, desiredCockpitQuat);
+    camera.position.copy(desiredCamPos);
+    camera.quaternion.copy(desiredCockpitQuat);
+  } else {
+    cameraState.yawOffset = 0;
+    cameraState.pitch = DEFAULT_PITCH;
+    computeChaseTargets(desiredCamPos, desiredLookAt);
+    camera.position.copy(desiredCamPos);
+    currentLookAt.copy(desiredLookAt);
+    camera.lookAt(currentLookAt);
+  }
 
   showToast(`> [DEV TP] #${index + 1} ${cp.name.toUpperCase()} (S = ${Math.round(spawnS)} M)`);
 }
@@ -647,6 +658,12 @@ window.addEventListener('keydown', (event) => {
     } else if (gamePhase === 'paused') {
       resumeFromPause();
     }
+    return;
+  }
+
+  // Przełączanie widoku kamery: zza auta (chase) <-> wnętrze kabiny (cockpit)
+  if (event.code === 'KeyC' && !event.repeat && gamePhase === 'playing') {
+    setCameraMode(cameraMode === 'chase' ? 'cockpit' : 'chase', true);
     return;
   }
 
@@ -919,12 +936,25 @@ domElement.addEventListener('pointermove', (e) => {
   cameraState.lastPointerY = e.clientY;
   cameraState.idleTime = 0;
 
-  cameraState.yawOffset -= dx * 0.006;
-  cameraState.pitch = THREE.MathUtils.clamp(
-    cameraState.pitch + dy * 0.005,
-    MIN_PITCH,
-    MAX_PITCH
-  );
+  if (cameraMode === 'cockpit') {
+    cockpitLookYaw = THREE.MathUtils.clamp(
+      cockpitLookYaw - dx * 0.005,
+      -1.25,
+      1.25
+    );
+    cockpitLookPitch = THREE.MathUtils.clamp(
+      cockpitLookPitch - dy * 0.004,
+      -0.38,
+      0.34
+    );
+  } else {
+    cameraState.yawOffset -= dx * 0.006;
+    cameraState.pitch = THREE.MathUtils.clamp(
+      cameraState.pitch + dy * 0.005,
+      MIN_PITCH,
+      MAX_PITCH
+    );
+  }
 });
 
 function stopDragging(e) {
@@ -952,19 +982,84 @@ domElement.addEventListener(
   { passive: false }
 );
 
-// Podwójne kliknięcie od razu ustawia kamerę za autem
+// Podwójne kliknięcie od razu centruje kamerę (zza auta lub na wprost z kokpitu)
 domElement.addEventListener('dblclick', () => {
-  cameraState.yawOffset = 0;
-  cameraState.pitch = DEFAULT_PITCH;
-  cameraState.distance = DEFAULT_DISTANCE;
+  if (cameraMode === 'cockpit') {
+    cockpitLookYaw = 0;
+    cockpitLookPitch = 0;
+  } else {
+    cameraState.yawOffset = 0;
+    cameraState.pitch = DEFAULT_PITCH;
+    cameraState.distance = DEFAULT_DISTANCE;
+  }
 });
+
+let cameraMode = 'chase'; // 'chase' | 'cockpit'
+let cockpitLookYaw = 0;
+let cockpitLookPitch = 0;
+const CHASE_FOV = 60;
+const COCKPIT_FOV = 68;
+const COCKPIT_EYE_LOCAL = new THREE.Vector3(-0.36, 0.99, 0.14);
+const COCKPIT_BASE_PITCH = -0.055; // naturalny kąt wzroku kierowcy: szeroka panorama drogi, maski i zegarów poniżej
 
 const forwardDir = new THREE.Vector3();
 const orbitDir = new THREE.Vector3();
 const desiredCamPos = new THREE.Vector3();
 const desiredLookAt = new THREE.Vector3();
 const currentLookAt = new THREE.Vector3();
+const desiredCockpitQuat = new THREE.Quaternion();
+const cockpitHeadEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const cockpitHeadQuat = new THREE.Quaternion();
 const upAxis = new THREE.Vector3(0, 1, 0);
+
+function computeCockpitTarget(outPos, outQuat) {
+  outPos
+    .copy(COCKPIT_EYE_LOCAL)
+    .applyQuaternion(vehicle.chassisMesh.quaternion)
+    .add(vehicle.chassisMesh.position);
+
+  cockpitHeadEuler.set(
+    COCKPIT_BASE_PITCH + cockpitLookPitch,
+    cockpitLookYaw,
+    0,
+    'YXZ'
+  );
+  cockpitHeadQuat.setFromEuler(cockpitHeadEuler);
+  outQuat.copy(vehicle.chassisMesh.quaternion).multiply(cockpitHeadQuat);
+}
+
+function setCameraMode(mode, notify = true) {
+  cameraMode = mode === 'cockpit' ? 'cockpit' : 'chase';
+  const isCockpit = cameraMode === 'cockpit';
+  vehicle.setCockpitMode(isCockpit);
+  effects.setCockpitAudio(isCockpit);
+  cockpitLookYaw = 0;
+  cockpitLookPitch = 0;
+
+  camera.fov = isCockpit ? COCKPIT_FOV : CHASE_FOV;
+  camera.updateProjectionMatrix();
+
+  if (isCockpit) {
+    computeCockpitTarget(desiredCamPos, desiredCockpitQuat);
+    camera.position.copy(desiredCamPos);
+    camera.quaternion.copy(desiredCockpitQuat);
+  } else {
+    cameraState.yawOffset = 0;
+    cameraState.pitch = DEFAULT_PITCH;
+    computeChaseTargets(desiredCamPos, desiredLookAt);
+    camera.position.copy(desiredCamPos);
+    currentLookAt.copy(desiredLookAt);
+    camera.lookAt(currentLookAt);
+  }
+
+  if (notify) {
+    showToast(
+      isCockpit
+        ? '> KAMERA: WNĘTRZE KABINY [C]'
+        : '> KAMERA: WIDOK ZZA AUTA [C]'
+    );
+  }
+}
 
 function normalizeAngle(angle) {
   let a = angle;
@@ -1040,6 +1135,9 @@ camera.position.copy(desiredCamPos);
 currentLookAt.copy(desiredLookAt);
 camera.lookAt(currentLookAt);
 
+// Wstępna kompilacja wszystkich shaderów WebGL na starcie (eliminuje mikro-ścinki w trakcie jazdy)
+renderer.compile(scene, camera);
+
 // --- Obsługa zmiany rozmiaru okna ---
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -1068,15 +1166,40 @@ function animate() {
     }
   }
 
-  // Płynne podążanie kamery + obsługa obrotu myszą (lerp niezależny od FPS)
-  updateCameraOrbit(delta);
-  computeChaseTargets(desiredCamPos, desiredLookAt);
-  const posSmooth = cameraState.isDragging ? 16.0 : CAMERA_POS_SMOOTHING;
-  const posAlpha = 1 - Math.exp(-posSmooth * delta);
-  const lookAlpha = 1 - Math.exp(-CAMERA_LOOK_SMOOTHING * delta);
-  camera.position.lerp(desiredCamPos, posAlpha);
-  currentLookAt.lerp(desiredLookAt, lookAlpha);
-  camera.lookAt(currentLookAt);
+  // Płynne podążanie kamery (chase cam) lub kamera z wnętrza kabiny kierowcy (cockpit cam)
+  if (cameraMode === 'cockpit') {
+    // Delikatny powrót wzroku kierowcy na wprost podczas jazdy
+    if (!cameraState.isDragging && vehicle.chassisBody.velocity.length() > 1.5) {
+      cameraState.idleTime += delta;
+      if (cameraState.idleTime >= 1.8) {
+        const ret = 1 - Math.exp(-3.2 * delta);
+        cockpitLookYaw = THREE.MathUtils.lerp(cockpitLookYaw, 0, ret);
+        cockpitLookPitch = THREE.MathUtils.lerp(cockpitLookPitch, 0, ret);
+      }
+    } else if (cameraState.isDragging) {
+      cameraState.idleTime = 0;
+    }
+
+    // Sztywna synchronizacja 1:1 z podklatkowo interpolowaną karoserią (zero opóźnienia i drgań deski przy przyspieszaniu!)
+    computeCockpitTarget(desiredCamPos, desiredCockpitQuat);
+    camera.position.copy(desiredCamPos);
+    camera.quaternion.copy(desiredCockpitQuat);
+
+    // Utrzymaj aktualny forwardDir dla kompasu na HUD
+    forwardDir.set(0, 0, -1).applyQuaternion(vehicle.chassisMesh.quaternion);
+    forwardDir.y = 0;
+    if (forwardDir.lengthSq() < 1e-4) forwardDir.set(0, 0, -1);
+    else forwardDir.normalize();
+  } else {
+    updateCameraOrbit(delta);
+    computeChaseTargets(desiredCamPos, desiredLookAt);
+    const posSmooth = cameraState.isDragging ? 16.0 : CAMERA_POS_SMOOTHING;
+    const posAlpha = 1 - Math.exp(-posSmooth * delta);
+    const lookAlpha = 1 - Math.exp(-CAMERA_LOOK_SMOOTHING * delta);
+    camera.position.lerp(desiredCamPos, posAlpha);
+    currentLookAt.lerp(desiredLookAt, lookAlpha);
+    camera.lookAt(currentLookAt);
+  }
 
   // Aktualizacja atmosfery, wody, śniegu, wyciągarki, kapliczek, efektów (audio + kurz) i HUD
   const activeDelta = gamePhase === 'paused' ? 0 : delta;

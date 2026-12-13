@@ -81,11 +81,10 @@ function buildGroundAnchorMesh() {
   ring.rotation.y = Math.PI / 2;
   group.add(ring);
 
-  // Delikatna ciepła poświata, żeby kotwica była dobrze widoczna w wieczornym lesie
-  const glowLight = new THREE.PointLight(0xff7d26, 7.5, 8.5, 2.0);
-  glowLight.position.set(0, 0.62, 0);
+  // Delikatna ciepła poświata (dodawana osobno do sceny z visible = true, intensity = 0 na postoju,
+  // żeby uniknąć rekompilacji shaderów Three.js przy wbijaniu kotwicy)
+  const glowLight = new THREE.PointLight(0xff7d26, 0, 8.5, 2.0);
   glowLight.castShadow = false;
-  group.add(glowLight);
 
   group.traverse((child) => {
     if (child.isMesh) {
@@ -155,8 +154,10 @@ export function createWinch({
   const cableMesh = buildSteelCableMesh();
   scene.add(cableMesh);
 
-  const { group: groundAnchorMesh } = buildGroundAnchorMesh();
+  const { group: groundAnchorMesh, glowLight: groundAnchorLight } =
+    buildGroundAnchorMesh();
   scene.add(groundAnchorMesh);
+  scene.add(groundAnchorLight);
 
   const treeCollarMesh = buildTreeCollarMesh();
   scene.add(treeCollarMesh);
@@ -337,6 +338,7 @@ export function createWinch({
     reeling = false;
     cableMesh.visible = false;
     groundAnchorMesh.visible = false;
+    groundAnchorLight.intensity = 0;
     treeCollarMesh.visible = false;
     if (onDetach) onDetach(prevType);
   }
@@ -360,6 +362,8 @@ export function createWinch({
       groundAnchorMesh.rotation.order = 'YXZ';
       groundAnchorMesh.rotation.set(-0.22, pullYaw, 0);
       groundAnchorMesh.visible = true;
+      groundAnchorLight.position.set(candidate.x, candidate.y + 0.62, candidate.z);
+      groundAnchorLight.intensity = 7.5;
       treeCollarMesh.visible = false;
 
       // Lina zaczepiona bezpośrednio za pierścień szpilki (~0.44 m nad ziemią)
@@ -371,6 +375,7 @@ export function createWinch({
       treeCollarMesh.scale.set(scale, scale, 1);
       treeCollarMesh.visible = true;
       groundAnchorMesh.visible = false;
+      groundAnchorLight.intensity = 0;
 
       anchorWorldPos.set(candidate.x, candidate.y, candidate.z);
     }

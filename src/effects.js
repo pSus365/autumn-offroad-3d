@@ -368,9 +368,12 @@ export function createEffects({
   let stepIndex = 0;
   let stepTimer = 0;
 
-  // Węzły ambientu natury, foley pojazdu i dźwięku pożaru
+  // Węzły ambientu natury, foley pojazdu, wygłuszenia kabiny i dźwięku pożaru
+  let inCockpitAudio = false;
   let ambientGain = null;
+  let ambientCabinFilter = null;
   let foleyGain = null;
+  let foleyCabinFilter = null;
   let windGain = null;
   let windFilter = null;
   let streamGain = null;
@@ -462,11 +465,14 @@ export function createEffects({
     // --- 2. Szyna radia Lo-Fi (ciepły filtr lowpass + delikatny trzask winylu) ---
     lofiFilter = audioCtx.createBiquadFilter();
     lofiFilter.type = 'lowpass';
-    lofiFilter.frequency.value = 2100;
+    lofiFilter.frequency.value = inCockpitAudio ? 2800 : 2100;
     lofiFilter.Q.value = 0.7;
 
     lofiGain = audioCtx.createGain();
-    lofiGain.gain.value = currentTrackIndex >= 0 ? radioVolume * 0.42 : 0;
+    lofiGain.gain.value =
+      currentTrackIndex >= 0
+        ? radioVolume * (inCockpitAudio ? 0.52 : 0.42)
+        : 0;
     lofiFilter.connect(lofiGain);
     lofiGain.connect(masterGain);
 
@@ -485,15 +491,25 @@ export function createEffects({
     vinylGain.connect(lofiGain);
     vinylSrc.start();
 
-    // --- 3. Szyna ambientu natury (wiatr w koronach drzew + odgłosy zwierząt) ---
+    // --- 3. Szyna ambientu natury z filtrem wygłuszenia kabiny (wiatr, zwierzęta, potok) ---
     ambientGain = audioCtx.createGain();
-    ambientGain.gain.value = 0.45 * ambientVolume;
-    ambientGain.connect(masterGain);
+    ambientGain.gain.value = (inCockpitAudio ? 0.25 : 0.45) * ambientVolume;
+    ambientCabinFilter = audioCtx.createBiquadFilter();
+    ambientCabinFilter.type = 'lowpass';
+    ambientCabinFilter.frequency.value = inCockpitAudio ? 880 : 18000;
+    ambientCabinFilter.Q.value = 0.65;
+    ambientGain.connect(ambientCabinFilter);
+    ambientCabinFilter.connect(masterGain);
 
-    // --- 4. Szyna dźwięków podwozia, zawieszenia, opon, drewna i skał (foley) ---
+    // --- 4. Szyna dźwięków podwozia, zawieszenia, opon, drewna i skał (foley) z wygłuszeniem kabiny ---
     foleyGain = audioCtx.createGain();
-    foleyGain.gain.value = 0.65 * foleyVolume;
-    foleyGain.connect(masterGain);
+    foleyGain.gain.value = (inCockpitAudio ? 0.48 : 0.65) * foleyVolume;
+    foleyCabinFilter = audioCtx.createBiquadFilter();
+    foleyCabinFilter.type = 'lowpass';
+    foleyCabinFilter.frequency.value = inCockpitAudio ? 1350 : 18000;
+    foleyCabinFilter.Q.value = 0.7;
+    foleyGain.connect(foleyCabinFilter);
+    foleyCabinFilter.connect(masterGain);
 
     // --- 5. Ciągły ciepły pomruk płomieni (aktywowany, gdy auto stoi w ogniu) ---
     const fireNoise = audioCtx.createBufferSource();
@@ -1476,14 +1492,19 @@ export function createEffects({
     );
 
     // 3. Mapowanie RPM na playbackRate (0.75..1.6), filtr lowpass (350..1800 Hz) oraz głośność
+    // W kabinie dźwięk silnika przez ścianę grodziową jest lekko cieplejszy i bardziej przytłumiony
     const playbackRate = THREE.MathUtils.lerp(0.75, 1.6, currentRpmNorm);
-    const filterCutoff = THREE.MathUtils.clamp(
+    const rawCutoff = THREE.MathUtils.clamp(
       350 + currentRpmNorm * 950 + smoothedThrottleLoad * 500,
       350,
       1800
     );
+    const filterCutoff = inCockpitAudio ? rawCutoff * 0.66 : rawCutoff;
+    const cabinEngineScale = inCockpitAudio ? 0.82 : 1.0;
     const gainLevel =
-      (0.62 + currentRpmNorm * 0.24 + smoothedThrottleLoad * 0.34) * engineVolume;
+      (0.62 + currentRpmNorm * 0.24 + smoothedThrottleLoad * 0.34) *
+      engineVolume *
+      cabinEngineScale;
 
     if (engineSource && engineSampleLoaded) {
       engineSource.playbackRate.setTargetAtTime(playbackRate, now, 0.06);
@@ -1519,11 +1540,59 @@ export function createEffects({
     }
   }
 
+  function setCockpitAudio(enabled) {
+    inCockpitAudio = Boolean(enabled);
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime;
+    const tc = 0.14;
+
+    // Wewnątrz kabiny dźwięki lasu, wiatru i opon są przyjemnie wytłumione za szybami
+    if (ambientCabinFilter && ambientGain) {
+      ambientCabinFilter.frequency.setTargetAtTime(
+        inCockpitAudio ? 880 : 18000,
+        now,
+        tc
+      );
+      ambientGain.gain.setTargetAtTime(
+        (inCockpitAudio ? 0.25 : 0.45) * ambientVolume,
+        now,
+        tc
+      );
+    }
+    if (foleyCabinFilter && foleyGain) {
+      foleyCabinFilter.frequency.setTargetAtTime(
+        inCockpitAudio ? 1350 : 18000,
+        now,
+        tc
+      );
+      foleyGain.gain.setTargetAtTime(
+        (inCockpitAudio ? 0.48 : 0.65) * foleyVolume,
+        now,
+        tc
+      );
+    }
+    // Radio Lo-Fi z głośników w desce gra lekko czyściej i bliżej kierowcy
+    if (lofiFilter && lofiGain) {
+      lofiFilter.frequency.setTargetAtTime(
+        inCockpitAudio ? 2800 : 2100,
+        now,
+        tc
+      );
+      if (currentTrackIndex >= 0) {
+        lofiGain.gain.setTargetAtTime(
+          radioVolume * (inCockpitAudio ? 0.52 : 0.42),
+          now,
+          tc
+        );
+      }
+    }
+  }
+
   function setFoleyVolume(value) {
     foleyVolume = THREE.MathUtils.clamp(value, 0, 1);
     if (foleyGain && audioCtx) {
       foleyGain.gain.setTargetAtTime(
-        0.65 * foleyVolume,
+        (inCockpitAudio ? 0.48 : 0.65) * foleyVolume,
         audioCtx.currentTime,
         0.05
       );
@@ -1534,7 +1603,7 @@ export function createEffects({
     ambientVolume = THREE.MathUtils.clamp(value, 0, 1);
     if (ambientGain && audioCtx) {
       ambientGain.gain.setTargetAtTime(
-        0.45 * ambientVolume,
+        (inCockpitAudio ? 0.25 : 0.45) * ambientVolume,
         audioCtx.currentTime,
         0.05
       );
@@ -1554,7 +1623,11 @@ export function createEffects({
         lofiGain.gain.setTargetAtTime(0, now, 0.12);
         vinylGain.gain.setTargetAtTime(0, now, 0.12);
       } else {
-        lofiGain.gain.setTargetAtTime(radioVolume * 0.42, now, 0.12);
+        lofiGain.gain.setTargetAtTime(
+          radioVolume * (inCockpitAudio ? 0.52 : 0.42),
+          now,
+          0.12
+        );
         vinylGain.gain.setTargetAtTime(LOFI_TRACKS[index].vinylLevel, now, 0.12);
       }
     }
@@ -1571,7 +1644,7 @@ export function createEffects({
     radioVolume = THREE.MathUtils.clamp(value, 0, 1);
     if (audioCtx && lofiGain && currentTrackIndex >= 0) {
       lofiGain.gain.setTargetAtTime(
-        radioVolume * 0.42,
+        radioVolume * (inCockpitAudio ? 0.52 : 0.42),
         audioCtx.currentTime,
         0.06
       );
@@ -1925,6 +1998,7 @@ export function createEffects({
     getFoleyVolume: () => foleyVolume,
     setAmbientVolume,
     getAmbientVolume: () => ambientVolume,
+    setCockpitAudio,
     setTrack,
     getTrackIndex: () => currentTrackIndex,
     setRadioVolume,

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+import { mergeStaticMeshesInGroup } from './mergeUtils.js';
 
 /**
  * Definicja punktów kontrolnych długiej (~1,4 km), mocno zróżnicowanej drogi górskiej.
@@ -1278,6 +1279,8 @@ export function createRoadProps({ scene, world, groundMaterial, getTerrainHeight
   propsGroup.add(cairnGroup);
 
   enableShadows(propsGroup);
+  // Scal wszystkie 482 statyczne przeszkody drogi (głazy, kłody, barierki, słupki) w ~7 draw-calli!
+  mergeStaticMeshesInGroup(propsGroup);
   scene.add(propsGroup);
 
   return {

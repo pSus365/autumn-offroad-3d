@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { getIceFactorAt } from './snow.js';
+import { mergeStaticMeshesInGroup } from './mergeUtils.js';
 
 const TRAILER_MASS = 240;
 const WHEEL_RADIUS = 0.42;
@@ -585,6 +586,7 @@ function buildTrailerMesh() {
   group.add(plateLampHood);
 
   enableShadows(group);
+  mergeStaticMeshesInGroup(group);
   return { group, taillightMat };
 }
 
@@ -751,6 +753,7 @@ function buildTrailerWheelMesh(radius = WHEEL_RADIUS, width = WHEEL_WIDTH) {
   }
 
   enableShadows(wheelGroup);
+  mergeStaticMeshesInGroup(wheelGroup);
   return wheelGroup;
 }
 
@@ -913,6 +916,7 @@ function buildCrateMesh(w, h, d, variantIndex) {
   }
 
   enableShadows(group);
+  mergeStaticMeshesInGroup(group);
   return group;
 }
 
@@ -1258,7 +1262,7 @@ export function createTrailer({
    * Ustawia przyczepkę na koła za autem (np. przy użyciu klawisza R po wywrotce),
    * zostawiając skrzynie, które były na pace, na swoich miejscach.
    */
-  function recoverBehindVehicle() {
+  function recoverBehindVehicle(reloadAllCrates = false) {
     const nextHitch = new CANNON.Vec3();
     carBody.pointToWorldFrame(HITCH_CAR_LOCAL, nextHitch);
     const localOffW = new CANNON.Vec3();
@@ -1276,11 +1280,11 @@ export function createTrailer({
     trailerBody.angularVelocity.set(0, 0, 0);
     trailerBody.wakeUp();
 
-    // Skrzynie, które w chwili resetu były na pace, odkładamy równo na pakę;
-    // te, które już wypadły wcześniej, zostają na ziemi!
+    // Skrzynie, które w chwili resetu były na pace (lub wszystkie przy respawnie po awarii), odkładamy równo na pakę
     for (let i = 0; i < crates.length; i++) {
       const c = crates[i];
-      if (!c.onBoard) continue;
+      if (!reloadAllCrates && !c.onBoard) continue;
+      c.onBoard = true;
       const spec = CRATE_SPECS[i];
       const worldP = new CANNON.Vec3();
       trailerBody.pointToWorldFrame(
@@ -1294,6 +1298,11 @@ export function createTrailer({
       c.body.velocity.set(0, 0, 0);
       c.body.angularVelocity.set(0, 0, 0);
       c.body.wakeUp();
+    }
+
+    if (reloadAllCrates) {
+      cargoOnBoardCount = crates.length;
+      if (onCargoChange) onCargoChange(cargoOnBoardCount, crates.length);
     }
   }
 

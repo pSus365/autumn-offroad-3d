@@ -172,6 +172,16 @@
               >
                 <span>[M] WYCISZ WSZYSTKO</span>
               </button>
+
+              <div class="quality-section quality-section-dropdown">
+                <div class="radio-menu-header">// GRAFIKA //</div>
+                <div class="quality-segmented" role="group" aria-label="Jakość grafiki">
+                  <button class="quality-btn is-active" type="button" data-quality="high">WYSOKA</button>
+                  <button class="quality-btn" type="button" data-quality="medium">ŚREDNIA</button>
+                  <button class="quality-btn" type="button" data-quality="performance">PERF</button>
+                </div>
+                <div class="quality-hint">Cienie 2K · Pełne detale</div>
+              </div>
             </div>
           </div>
         </aside>
@@ -304,6 +314,16 @@
             &gt; NIE (JAZDA SOLO)
           </button>
         </div>
+
+        <div class="quality-section quality-section-modal">
+          <div class="quality-modal-label">GRAFIKA</div>
+          <div class="quality-segmented" role="group" aria-label="Jakość grafiki">
+            <button class="quality-btn is-active" type="button" data-quality="high">WYSOKA</button>
+            <button class="quality-btn" type="button" data-quality="medium">ŚREDNIA</button>
+            <button class="quality-btn" type="button" data-quality="performance">PERFORMANCE</button>
+          </div>
+          <div class="quality-hint">Cienie 2K · Pełne detale</div>
+        </div>
       </div>
     </div>
 
@@ -315,6 +335,16 @@
         <p class="summary-subtitle">
           Możesz wrócić na szlak lub rozpocząć wyprawę od nowa i zmienić tryb jazdy.
         </p>
+
+        <div class="quality-section quality-section-pause">
+          <div class="quality-modal-label">JAKOŚĆ GRAFIKI</div>
+          <div class="quality-segmented" role="group" aria-label="Jakość grafiki">
+            <button class="quality-btn is-active" type="button" data-quality="high">WYSOKA</button>
+            <button class="quality-btn" type="button" data-quality="medium">ŚREDNIA</button>
+            <button class="quality-btn" type="button" data-quality="performance">PERFORMANCE</button>
+          </div>
+          <div class="quality-hint">Cienie 2K · Pełne detale</div>
+        </div>
 
         <div class="modal-actions">
           <button id="btn-pause-resume" class="crt-button" type="button">
@@ -359,9 +389,18 @@
           </div>
         </div>
 
-        <button id="btn-replay" class="crt-button" type="button">
-          &gt; ZACZNIJ OD NOWA
-        </button>
+        <div class="modal-actions">
+          <button
+            id="btn-respawn-checkpoint"
+            class="crt-button is-hidden"
+            type="button"
+          >
+            &gt; WRÓĆ DO OSTATNIEGO CHECKPOINTU
+          </button>
+          <button id="btn-replay" class="crt-button" type="button">
+            &gt; ZACZNIJ OD NOWA
+          </button>
+        </div>
       </div>
     </div>
 

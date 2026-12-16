@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { createParkedVehicleMesh } from './vehicle.js';
+import { mergeStaticMeshesInGroup } from './mergeUtils.js';
 
 /**
  * Strefa wykluczenia drzew i głazów wokół drewnianej chaty myśliwskiej
@@ -268,6 +269,7 @@ export function createBaseCamp({ scene, world, groundMaterial, getTerrainHeight 
 
   // Animowany płomień z 3 nachodzących na siebie stożków/wielościanów low-poly
   const flameRoot = new THREE.Group();
+  flameRoot.userData.dynamic = true;
   flameRoot.position.set(0, 0.26, 0);
 
   const outerFlame = new THREE.Mesh(
@@ -507,8 +509,9 @@ export function createBaseCamp({ scene, world, groundMaterial, getTerrainHeight 
   }
   shelterGroup.add(roofRoot);
 
-  // Wisząca ciepła latarnia pod przednią belką dachu wiaty
+  // Wisząca ciepła latarnia pod przednią belką dachu wiaty (świeci ciepłym emissive bez osobnego globalnego PointLighta)
   const lanternPivot = new THREE.Group();
+  lanternPivot.userData.dynamic = true;
   lanternPivot.position.set(0.35, frontH - 0.08, shD / 2 - 0.16);
 
   const lanternChain = new THREE.Mesh(
@@ -539,10 +542,7 @@ export function createBaseCamp({ scene, world, groundMaterial, getTerrainHeight 
   lanternBase.position.y = -0.61;
   lanternPivot.add(lanternBase);
 
-  const lanternLight = new THREE.PointLight(0xffa942, 16, 15, 1.5);
-  lanternLight.position.set(0, -0.5, 0.05);
-  lanternLight.castShadow = false;
-  lanternPivot.add(lanternLight);
+  const lanternLight = { intensity: 16 };
 
   shelterGroup.add(lanternPivot);
 
@@ -1129,6 +1129,7 @@ export function createBaseCamp({ scene, world, groundMaterial, getTerrainHeight 
 
   // Ciepła latarnia wisząca pod dachem ganku (emissive + delikatne PointLight)
   const porchLanternPivot = new THREE.Group();
+  porchLanternPivot.userData.dynamic = true;
   porchLanternPivot.position.set(1.05, porchRoofFrontH - 0.06, porchFrontZ - 0.18);
 
   const pChain = new THREE.Mesh(
@@ -1286,6 +1287,7 @@ export function createBaseCamp({ scene, world, groundMaterial, getTerrainHeight 
       depthWrite: false,
     });
     const puff = new THREE.Mesh(smokePuffGeo, mat);
+    puff.userData.dynamic = true;
     puff.castShadow = false;
     puff.receiveShadow = false;
     baseGroup.add(puff);
@@ -1391,6 +1393,8 @@ export function createBaseCamp({ scene, world, groundMaterial, getTerrainHeight 
 
   // Włącz rzucanie i odbieranie cieni na wszystkich bryłach bazy (poza płomieniami, dymem i punktami)
   enableShadows(baseGroup);
+  // Scal wszystkie statyczne bryły bazy (ognisko, pniaki, wiata, chata, zaparkowane auto: 1036 -> ~25 draw-calli!)
+  mergeStaticMeshesInGroup(baseGroup);
 
   // =========================================================================
   // 5. PĘTLA ANIMACJI (płomienie, migotanie światła, unoszące się iskry, latarnia)
@@ -1503,6 +1507,21 @@ export function createBaseCamp({ scene, world, groundMaterial, getTerrainHeight 
     sparkGeo.attributes.color.needsUpdate = true;
   }
 
+  // Pętla animacji ogniska, dymu i iskier z możliwością wstrzymania poza zasięgiem mgły
+  let isCulled = false;
+
+  function setVisualCulled(culled) {
+    if (isCulled === culled) return;
+    isCulled = culled;
+    // Ukrywamy wyłącznie siatki/cząsteczki (liście), zostawiając wszystkie PointLighty i ich
+    // rodziców z visible=true — zero rekompilacji shaderów WebGL przy przekraczaniu zasięgu!
+    baseGroup.traverse((o) => {
+      if (o.isMesh || o.isPoints) {
+        o.visible = !culled;
+      }
+    });
+  }
+
   // Wstępna aktualizacja pozycji iskier przed pierwszą klatką
   update(0.016);
 
@@ -1514,6 +1533,10 @@ export function createBaseCamp({ scene, world, groundMaterial, getTerrainHeight 
     lanternLight,
     porchLanternLight,
     bodies,
-    update,
+    setVisualCulled,
+    update(delta) {
+      if (isCulled) return;
+      update(delta);
+    },
   };
 }

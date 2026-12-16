@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { sampleRoadAtDistance } from './road.js';
+import { mergeStaticMeshesInGroup } from './mergeUtils.js';
 
-export const CHECKPOINT_CAPTURE_RADIUS = 8.0;
+export const CHECKPOINT_CAPTURE_RADIUS = 15.0;
 export const CHECKPOINT_CLEARANCE_RADIUS = 6.0;
 
 // 10 malowniczych miejsc rozmieszczonych na pagórkach, w głębi lasu i na szczytach wzdłuż wyprawy
@@ -323,6 +324,7 @@ function buildShrineMesh(sharedMaterials, emberMaterial) {
   shrine.add(wick);
 
   const flameGroup = new THREE.Group();
+  flameGroup.userData.dynamic = true;
   flameGroup.position.set(0, 2.5, 0.04);
   flameGroup.visible = false;
 
@@ -347,6 +349,7 @@ function buildShrineMesh(sharedMaterials, emberMaterial) {
     new THREE.SphereGeometry(0.38, 12, 10),
     sharedMaterials.flameHalo
   );
+  haloMesh.userData.dynamic = true;
   haloMesh.position.set(0, 2.5, 0.04);
   haloMesh.visible = false;
   shrine.add(haloMesh);
@@ -366,6 +369,8 @@ function buildShrineMesh(sharedMaterials, emberMaterial) {
       child.receiveShadow = true;
     }
   });
+
+  mergeStaticMeshesInGroup(shrine);
 
   return { shrine, flameGroup, haloMesh, embers };
 }
@@ -441,17 +446,12 @@ export function createCheckpoints({ scene, getTerrainHeight, onCapture, onComple
   }
   const emberMaterial = new THREE.PointsMaterial(emberMatParams);
 
-  // Dwa miękkie światła świeczek: aktywnego celu (płynny fade-in) oraz właśnie zdobytej (płynny fade-out)
+  // Jedno wspólne ciepłe światło świeczki aktywnej kapliczki (oszczędza 1 globalny PointLight na całej mapie!)
   const candleLight = new THREE.PointLight(0xffa940, 24, 32, 1.5);
   candleLight.castShadow = false;
   scene.add(candleLight);
 
-  // Zawsze visible = true (zmiana liczby widocznych PointLightów w Three.js wymusza
-  // synchroniczną rekompilację shaderów całej sceny — kontrolujemy je wyłącznie przez intensity = 0!)
-  const departingLight = new THREE.PointLight(0xffa438, 0, 32, 1.5);
-  departingLight.castShadow = false;
-  departingLight.visible = true;
-  scene.add(departingLight);
+  const departingLight = { intensity: 0, position: new THREE.Vector3() };
 
   const locations = getCheckpointLocations();
   const shrines = [];
@@ -471,6 +471,7 @@ export function createCheckpoints({ scene, getTerrainHeight, onCapture, onComple
 
     shrines.push({
       index: i,
+      s: loc.s,
       name: loc.name,
       position: new THREE.Vector3(loc.x, fp.center, loc.z),
       minGroundY: fp.min,
@@ -597,7 +598,7 @@ export function createCheckpoints({ scene, getTerrainHeight, onCapture, onComple
 
     if (
       distSqXZ <= CHECKPOINT_CAPTURE_RADIUS * CHECKPOINT_CAPTURE_RADIUS &&
-      dy < 6.0
+      dy < 10.0
     ) {
       // Płynne przejście: obecna kapliczka delikatnie dogasa światłem w tle i powoli wypuszcza iskry,
       // a kolejna płynnie rozpala świeczkę.
@@ -626,6 +627,8 @@ export function createCheckpoints({ scene, getTerrainHeight, onCapture, onComple
     candleLight,
     totalCount: shrines.length,
     getCollectedCount: () => activeIndex,
+    getLastCapturedCheckpoint: () =>
+      activeIndex > 0 ? shrines[activeIndex - 1] : null,
     getActiveCheckpoint: () =>
       !completed && activeIndex < shrines.length ? shrines[activeIndex] : null,
     isCompleted: () => completed,

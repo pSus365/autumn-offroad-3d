@@ -81,10 +81,8 @@ function buildGroundAnchorMesh() {
   ring.rotation.y = Math.PI / 2;
   group.add(ring);
 
-  // Delikatna ciepła poświata (dodawana osobno do sceny z visible = true, intensity = 0 na postoju,
-  // żeby uniknąć rekompilacji shaderów Three.js przy wbijaniu kotwicy)
-  const glowLight = new THREE.PointLight(0xff7d26, 0, 8.5, 2.0);
-  glowLight.castShadow = false;
+  // Kotwica ma jasny pomarańczowy materiał emissive — bez osobnego globalnego PointLighta
+  const glowLight = { intensity: 0, position: new THREE.Vector3() };
 
   group.traverse((child) => {
     if (child.isMesh) {
@@ -157,7 +155,6 @@ export function createWinch({
   const { group: groundAnchorMesh, glowLight: groundAnchorLight } =
     buildGroundAnchorMesh();
   scene.add(groundAnchorMesh);
-  scene.add(groundAnchorLight);
 
   const treeCollarMesh = buildTreeCollarMesh();
   scene.add(treeCollarMesh);

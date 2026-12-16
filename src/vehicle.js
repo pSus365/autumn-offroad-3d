@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { getIceFactorAt } from './snow.js';
+import { mergeStaticMeshesInGroup } from './mergeUtils.js';
 
 const CHASSIS_MASS = 1100;
 const WHEEL_RADIUS = 0.48;
@@ -101,6 +102,7 @@ function createVehicleFireSystem(scene, chassisMesh) {
 
   // 2. Rdzeń płomieni wydobywających się spod przedniej maski
   const hoodFireCore = new THREE.Group();
+  hoodFireCore.userData.dynamic = true;
   hoodFireCore.position.set(0, 0.62, -1.25);
   hoodFireCore.visible = false;
 
@@ -951,6 +953,7 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
     let needlePivot = null;
     if (withNeedle) {
       needlePivot = new THREE.Group();
+      needlePivot.userData.dynamic = true;
       needlePivot.position.set(0, 0, 0.016);
       const needle = new THREE.Mesh(
         new THREE.BoxGeometry(0.006, radius * 0.78, 0.004),
@@ -1115,6 +1118,7 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
 
   // Mniejszy drążek reduktora 4x4 LOW (przechyla się przy włączeniu [G]!)
   const transferPivot = new THREE.Group();
+  transferPivot.userData.dynamic = true;
   transferPivot.position.set(0.07, 0.6, -0.01);
   const transferStick = new THREE.Mesh(
     new THREE.CylinderGeometry(0.01, 0.012, 0.17, 6),
@@ -1155,6 +1159,7 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
 
   // Obracany wirnik samej kierownicy (3 ramiona + wieniec + klakson)
   const steeringWheelRotor = new THREE.Group();
+  steeringWheelRotor.userData.dynamic = true;
 
   const steeringRim = new THREE.Mesh(
     new THREE.TorusGeometry(0.136, 0.016, 8, 20),
@@ -1191,6 +1196,9 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
   );
   bottomSpoke.position.set(0, -0.074, -0.004);
   steeringWheelRotor.add(bottomSpoke);
+  steeringWheelRotor.userData.dynamic = false;
+  mergeStaticMeshesInGroup(steeringWheelRotor);
+  steeringWheelRotor.userData.dynamic = true;
 
   steeringColumnGroup.add(steeringWheelRotor);
   dashAssembly.add(steeringColumnGroup);
@@ -1246,6 +1254,7 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
       depthWrite: false,
     });
     const puff = new THREE.Mesh(steamGeo, sMat);
+    puff.userData.dynamic = true;
     mugGroup.add(puff);
     coffeeSteamPuffs.push({
       mesh: puff,
@@ -1339,6 +1348,7 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
 
   // Dyndająca zawieszka pod lusterkiem wstecznym (filcowa choinka na krótkim sznurku — wahadło!)
   const charmPivot = new THREE.Group();
+  charmPivot.userData.dynamic = true;
   charmPivot.position.set(0, 1.055, -0.41);
 
   const charmString = new THREE.Mesh(
@@ -1370,6 +1380,9 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
   charmTrunk.position.y = -0.035;
   charmTree.add(charmTrunk);
   charmPivot.add(charmTree);
+  charmPivot.userData.dynamic = false;
+  mergeStaticMeshesInGroup(charmPivot);
+  charmPivot.userData.dynamic = true;
   interiorGroup.add(charmPivot);
 
   // Bardzo subtelne, przytulne światło wewnętrzne nad deską (nie przepala sufitu!)
@@ -1476,6 +1489,7 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
     new THREE.BoxGeometry(1.46, 0.58, 0.024),
     windshieldMat
   );
+  windshieldGlass.userData.dynamic = true;
   windshieldGlass.position.set(0, 0.82, -0.48);
   group.add(windshieldGlass);
 
@@ -1907,40 +1921,23 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
   barLens.position.set(0, barY, barZ - 0.06);
   lightbarGroup.add(barLens);
 
-  // Mocny, ciepły snop dalekosiężny do przodu + 2 boczne snopy rozświetlające pobocza w ciemnych dolinach
+  // Mocny, szeroki ciepły snop przedni/boczny (jeden szeroki SpotLight zamiast 3 — 3x szybszy shader!)
   const lightbarSpots = [];
 
   const centerSpot = new THREE.SpotLight(
     0xffdc96,
     0,
     105,
-    Math.PI / 3.8,
-    0.72,
-    1.25
+    Math.PI / 2.55,
+    0.78,
+    1.22
   );
   centerSpot.position.set(0, barY, barZ - 0.12);
-  centerSpot.target.position.set(0, -1.0, -32);
+  centerSpot.target.position.set(0, -1.2, -26);
   centerSpot.castShadow = false;
   lightbarGroup.add(centerSpot);
   lightbarGroup.add(centerSpot.target);
-  lightbarSpots.push({ light: centerSpot, maxIntensity: 185 });
-
-  for (const side of [-1, 1]) {
-    const sideSpot = new THREE.SpotLight(
-      0xffd082,
-      0,
-      54,
-      Math.PI / 3.1,
-      0.85,
-      1.35
-    );
-    sideSpot.position.set(side * 0.5, barY - 0.01, barZ - 0.1);
-    sideSpot.target.position.set(side * 14, -1.6, -15);
-    sideSpot.castShadow = false;
-    lightbarGroup.add(sideSpot);
-    lightbarGroup.add(sideSpot.target);
-    lightbarSpots.push({ light: sideSpot, maxIntensity: 105 });
-  }
+  lightbarSpots.push({ light: centerSpot, maxIntensity: 245 });
 
   // Mała tylna lampka robocza LED na tyle bagażnika — delikatnie doświetla towar na przyczepce
   const rearBarZ = rackCenterZ + rackLength / 2 + 0.02;
@@ -2291,10 +2288,8 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
     group.add(mudflap);
   }
 
-  // Delikatna czerwona poświata za tylnym zderzakiem (NIEZMIENIONA pozycja!)
-  const brakeGlowLight = new THREE.PointLight(0xff2211, 0.7, 6.5, 2.0);
-  brakeGlowLight.position.set(0, 0.32, 2.3);
-  group.add(brakeGlowLight);
+  // Światła stopu świecą jasno przez emissive (bez osobnego globalnego PointLighta dla wydajności GPU)
+  const brakeGlowLight = { intensity: 0.7 };
 
   // Pełnowymiarowe koło zapasowe zamontowane na stalowym uchwycie na tylnych drzwiach
   const spareCarrier = new THREE.Mesh(
@@ -2310,6 +2305,12 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
   group.add(spareTire);
 
   enableShadows(group);
+  // Drobne detale wnętrza nie muszą rzucać cieni w shadow mapie słońca
+  interiorGroup.traverse((c) => {
+    if (c.isMesh) c.castShadow = false;
+  });
+  // Scal wszystkie statyczne bryły nadwozia w 1 draw-call na materiał (395 -> ~24 draw-calli!)
+  mergeStaticMeshesInGroup(group);
 
   return {
     group,
@@ -2506,6 +2507,7 @@ function buildWheelMesh(radius = WHEEL_RADIUS, width = WHEEL_WIDTH) {
   }
 
   enableShadows(wheelGroup);
+  mergeStaticMeshesInGroup(wheelGroup);
 
   return wheelGroup;
 }
@@ -2525,7 +2527,17 @@ export function createParkedVehicleMesh({
     headlightMat,
     taillightMat,
     lightbarLensMat,
+    cockpit,
   } = buildChassisMesh({ bodyColor });
+
+  // Usuń parę z kawy w zaparkowanym aucie (stoi zgaszone, nikt w nim nie siedzi)
+  if (cockpit && cockpit.coffeeSteamPuffs) {
+    for (const sp of cockpit.coffeeSteamPuffs) {
+      if (sp.mesh && sp.mesh.parent) {
+        sp.mesh.parent.remove(sp.mesh);
+      }
+    }
+  }
 
   // Usuń dynamiczne źródła światła (auto stoi zaparkowane i zgaszone przy chacie)
   const lightsToRemove = [];
@@ -2565,6 +2577,12 @@ export function createParkedVehicleMesh({
     wheel.rotation.y = ws.steer;
     root.add(wheel);
   }
+
+  // W zaparkowanym aucie nic się nie obraca — odznacz dynamic i scal całą bryłę do ~18 draw-calli!
+  root.traverse((o) => {
+    if (o.userData) o.userData.dynamic = false;
+  });
+  mergeStaticMeshesInGroup(root);
 
   return {
     group: root,

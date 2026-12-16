@@ -231,6 +231,7 @@ function createSnowfallSystem(scene, count = 560) {
   return {
     points,
     material,
+    count,
     update,
     getIntensity: () => intensity,
   };
@@ -866,12 +867,18 @@ export function createAlpineSnow({
     snowState.iceSlipIntensity = iceSlipIntensity;
   }
 
+  function setParticleScale(scale) {
+    const drawCount = Math.max(0, Math.round(snowfall.count * scale));
+    snowfall.points.geometry.setDrawRange(0, drawCount);
+  }
+
   return {
     snowfall,
     tracks,
     spray,
     iceSheets,
     getState: () => snowState,
+    setParticleScale,
     reset,
     update,
   };

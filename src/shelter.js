@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { getCheckpointLocations } from './checkpoints.js';
 import { sampleRoadAtDistance } from './road.js';
+import { mergeStaticMeshesInGroup } from './mergeUtils.js';
 
 function enableShadows(obj) {
   obj.traverse((child) => {
@@ -705,16 +706,17 @@ export function createMountainShelter({
   addShelterWindow(-upperW / 2 - 0.14, groundFloorH + 1.22, -0.4, -Math.PI / 2, 1.16, 1.05);
   addShelterWindow(upperW / 2 + 0.14, groundFloorH + 1.22, 0.9, Math.PI / 2, 1.16, 1.05);
 
-  // Dwie ciepłe latarnie wiszące przy wejściu i na rampie rozładunkowej (2 PointLight!)
+  // Dwie ciepłe latarnie wiszące przy wejściu (1 wspólne ciepłe PointLight oświetlające całą rampę i śnieg)
   const lanternPivots = [];
   const lanternLights = [];
   const lanternPositions = [
-    { x: -1.48, y: awningFrontH - 0.08, z: rampFrontZ - 0.22, intensity: 40, dist: 28 },
-    { x: 1.48, y: awningFrontH - 0.08, z: rampFrontZ - 0.22, intensity: 34, dist: 24 },
+    { x: -1.48, y: awningFrontH - 0.08, z: rampFrontZ - 0.22 },
+    { x: 1.48, y: awningFrontH - 0.08, z: rampFrontZ - 0.22 },
   ];
 
   for (const lp of lanternPositions) {
     const pivot = new THREE.Group();
+    pivot.userData.dynamic = true;
     pivot.position.set(lp.x, lp.y, lp.z);
 
     const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.36, 6), ironMat);
@@ -736,15 +738,15 @@ export function createMountainShelter({
     base.position.y = -0.68;
     pivot.add(base);
 
-    const light = new THREE.PointLight(0xff9b34, lp.intensity, lp.dist, 1.42);
-    light.position.set(0, -0.55, 0.45);
-    light.castShadow = false;
-    pivot.add(light);
-
     lodgeGroup.add(pivot);
     lanternPivots.push(pivot);
-    lanternLights.push({ light, baseIntensity: lp.intensity });
   }
+
+  const entranceLight = new THREE.PointLight(0xff9b34, 52, 30, 1.38);
+  entranceLight.position.set(0, awningFrontH - 0.6, rampFrontZ + 0.35);
+  entranceLight.castShadow = false;
+  lodgeGroup.add(entranceLight);
+  lanternLights.push({ light: entranceLight, baseIntensity: 52 });
 
   // =========================================================================
   // 6. MASYWNY KAMIENNY KOMIN Z BOKU DACHU + GĘSTY, SPOKOJNY DYM
@@ -902,6 +904,8 @@ export function createMountainShelter({
   world.addBody(shelterBody);
 
   enableShadows(lodgeGroup);
+  // Scal statyczne bryły schroniska w 1 draw-call na materiał (343 -> ~16 draw-calli!)
+  mergeStaticMeshesInGroup(lodgeGroup);
 
   // =========================================================================
   // 10. ANIMACJA DYMU Z KOMINA, LATARNI, OKIEN I LOKALNEGO PRÓSZENIA ŚNIEGU
@@ -918,6 +922,8 @@ export function createMountainShelter({
     for (let i = 0; i < lanternPivots.length; i++) {
       lanternPivots[i].rotation.z = Math.sin(elapsed * 1.4 + i * 1.2) * 0.036;
       lanternPivots[i].rotation.x = Math.cos(elapsed * 1.05 + i * 0.7) * 0.024;
+    }
+    for (let i = 0; i < lanternLights.length; i++) {
       const ll = lanternLights[i];
       ll.light.intensity =
         ll.baseIntensity + Math.sin(elapsed * 5.4 + i * 2.1) * 2.6;
@@ -976,6 +982,25 @@ export function createMountainShelter({
     localSnowGeo.attributes.position.needsUpdate = true;
   }
 
+  let isCulled = false;
+
+  function setVisualCulled(culled) {
+    if (isCulled === culled) return;
+    isCulled = culled;
+    // Ukrywamy wyłącznie siatki/cząsteczki (liście), zostawiając PointLight i jego
+    // rodziców z visible=true — brak rekompilacji shaderów WebGL przy zbliżaniu się!
+    shelterRoot.traverse((o) => {
+      if (o.isMesh || o.isPoints) {
+        o.visible = !culled;
+      }
+    });
+  }
+
+  function setParticleScale(scale) {
+    const drawCount = Math.max(0, Math.round(localSnowCount * scale));
+    localSnowGeo.setDrawRange(0, drawCount);
+  }
+
   update(0.016);
 
   return {
@@ -983,6 +1008,11 @@ export function createMountainShelter({
     position: new THREE.Vector3(shelterX, baseY, shelterZ),
     body: shelterBody,
     lanternLights,
-    update,
+    setVisualCulled,
+    setParticleScale,
+    update(delta) {
+      if (isCulled) return;
+      update(delta);
+    },
   };
 }

@@ -293,11 +293,33 @@ export function createAtmosphere(scene) {
     leaves.update(delta, playerPos, 1 - snowfallIntensity);
   }
 
+  function setQuality({ shadowsEnabled, shadowMapSize, particleScale }) {
+    if (typeof shadowsEnabled === 'boolean') {
+      sunLight.castShadow = shadowsEnabled;
+    }
+    if (
+      typeof shadowMapSize === 'number' &&
+      sunLight.shadow.mapSize.width !== shadowMapSize
+    ) {
+      sunLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
+      if (sunLight.shadow.map) {
+        sunLight.shadow.map.dispose();
+        sunLight.shadow.map = null;
+      }
+      sunLight.shadow.needsUpdate = true;
+    }
+    if (typeof particleScale === 'number') {
+      const drawCount = Math.max(0, Math.round(leaves.count * particleScale));
+      leaves.points.geometry.setDrawRange(0, drawCount);
+    }
+  }
+
   return {
     skyMesh,
     hemiLight,
     sunLight,
     leaves,
+    setQuality,
     update,
   };
 }

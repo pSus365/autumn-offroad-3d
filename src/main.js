@@ -27,7 +27,7 @@ const camera = new THREE.PerspectiveCamera(
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -199,6 +199,7 @@ const hudElements = {
   summaryMaxSpeed: document.getElementById('summary-max-speed'),
   summaryCargoStat: document.getElementById('summary-cargo-stat'),
   summaryCargo: document.getElementById('summary-cargo'),
+  btnRespawnCheckpoint: document.getElementById('btn-respawn-checkpoint'),
   btnReplay: document.getElementById('btn-replay'),
 };
 
@@ -501,6 +502,58 @@ function restartToModeSelect() {
   }
 }
 
+function respawnAtLastCheckpoint() {
+  pendingWreckSummaryTimer = -1;
+  pendingWreckReason = null;
+
+  if (hudElements.summaryOverlay) {
+    hudElements.summaryOverlay.classList.add('is-hidden');
+    hudElements.summaryOverlay.classList.remove('is-wreck');
+  }
+
+  winch.detach();
+
+  const lastCp = checkpoints.getLastCapturedCheckpoint();
+  if (lastCp) {
+    // Zresp na osi drogi tuż przy ostatnim zaliczonym checkpoincie, przodem w stronę dalszej trasy
+    const pt = sampleRoadAtDistance(lastCp.s);
+    const yaw = Math.atan2(-pt.dirX, -pt.dirZ);
+    vehicle.teleportTo(pt.x, pt.z, yaw);
+    vehicle.setHeadlights(true);
+    if (trailer) {
+      trailer.recoverBehindVehicle(true);
+    }
+    showToast(`> POWRÓT DO CHECKPOINTU: #${lastCp.index + 1} ${lastCp.name.toUpperCase()}`);
+  } else {
+    // Jeśli auto uległo awarii przed 1. kapliczką — wracamy bezpiecznie na polanę startową w bazie
+    vehicle.teleportTo(0, 0, 0);
+    vehicle.setHeadlights(true);
+    if (trailer) {
+      trailer.recoverBehindVehicle(true);
+    }
+    showToast('> POWRÓT NA START (BAZA OBOZOWA)');
+  }
+
+  vehicle.setControlsEnabled(true);
+  gamePhase = 'playing';
+  prevCarPosForDist.copy(vehicle.chassisMesh.position);
+
+  if (cameraMode === 'cockpit') {
+    cockpitLookYaw = 0;
+    cockpitLookPitch = 0;
+    computeCockpitTarget(desiredCamPos, desiredCockpitQuat);
+    camera.position.copy(desiredCamPos);
+    camera.quaternion.copy(desiredCockpitQuat);
+  } else {
+    cameraState.yawOffset = 0;
+    cameraState.pitch = DEFAULT_PITCH;
+    computeChaseTargets(desiredCamPos, desiredLookAt);
+    camera.position.copy(desiredCamPos);
+    currentLookAt.copy(desiredLookAt);
+    camera.lookAt(currentLookAt);
+  }
+}
+
 function openSummary({ isWreck = false, reason = null }) {
   if (!hudElements.summaryOverlay) return;
   gamePhase = 'ended';
@@ -520,8 +573,18 @@ function openSummary({ isWreck = false, reason = null }) {
     if (hudElements.summarySubtitle) {
       hudElements.summarySubtitle.textContent =
         reason === 'fall'
-          ? 'Terenówka spadła ze stromego zbocza i stanęła w płomieniach. Zacznij wyprawę od nowa.'
-          : 'Zbyt mocne uderzenie zniszczyło silnik i wywołało pożar. Zacznij wyprawę od nowa.';
+          ? 'Terenówka spadła ze stromego zbocza i stanęła w płomieniach. Możesz wrócić do ostatniego checkpointu lub zacząć od nowa.'
+          : 'Zbyt mocne uderzenie zniszczyło silnik i wywołało pożar. Możesz wrócić do ostatniego checkpointu lub zacząć od nowa.';
+    }
+    if (hudElements.btnRespawnCheckpoint) {
+      const lastCp = checkpoints.getLastCapturedCheckpoint();
+      hudElements.btnRespawnCheckpoint.classList.remove('is-hidden');
+      hudElements.btnRespawnCheckpoint.textContent = lastCp
+        ? `> WRÓĆ DO CHECKPOINTU (#${lastCp.index + 1} ${lastCp.name.toUpperCase()})`
+        : '> WRÓĆ NA START (BAZA)';
+    }
+    if (hudElements.btnReplay) {
+      hudElements.btnReplay.classList.add('crt-button-secondary');
     }
   } else {
     if (hudElements.summaryTag) {
@@ -533,6 +596,12 @@ function openSummary({ isWreck = false, reason = null }) {
     if (hudElements.summarySubtitle) {
       hudElements.summarySubtitle.textContent =
         'Wszystkie górskie kapliczki zostały odnalezione w wieczornej mgle.';
+    }
+    if (hudElements.btnRespawnCheckpoint) {
+      hudElements.btnRespawnCheckpoint.classList.add('is-hidden');
+    }
+    if (hudElements.btnReplay) {
+      hudElements.btnReplay.classList.remove('crt-button-secondary');
     }
   }
 
@@ -610,6 +679,12 @@ if (hudElements.btnPauseResume) {
 }
 if (hudElements.btnPauseRestart) {
   hudElements.btnPauseRestart.addEventListener('click', restartToModeSelect);
+}
+if (hudElements.btnRespawnCheckpoint) {
+  hudElements.btnRespawnCheckpoint.addEventListener(
+    'click',
+    respawnAtLastCheckpoint
+  );
 }
 if (hudElements.btnReplay) {
   hudElements.btnReplay.addEventListener('click', restartToModeSelect);
@@ -1129,19 +1204,170 @@ function computeChaseTargets(outPos, outLook) {
   outLook.y = carPos.y + LOOK_AHEAD_HEIGHT;
 }
 
+// --- Ustawienia jakości grafiki (Wysoka / Średnia / Performance) z zapisem w localStorage ---
+const QUALITY_STORAGE_KEY = 'autumn-offroad-quality';
+const QUALITY_PRESETS = {
+  high: {
+    label: 'WYSOKA',
+    hint: 'Cienie 2K · Pełne detale',
+    maxPixelRatio: 1.5,
+    shadowsEnabled: true,
+    shadowMapSize: 2048,
+    terrainCastShadow: true,
+    particleScale: 1.0,
+    cullDist: 340,
+  },
+  medium: {
+    label: 'ŚREDNIA',
+    hint: 'Cienie 1K · Bez cieni terenu',
+    maxPixelRatio: 1.0,
+    shadowsEnabled: true,
+    shadowMapSize: 1024,
+    terrainCastShadow: false,
+    particleScale: 0.55,
+    cullDist: 260,
+  },
+  performance: {
+    label: 'PERFORMANCE',
+    hint: 'Bez cieni · Maks. płynność (starsze PC)',
+    maxPixelRatio: 0.85,
+    shadowsEnabled: false,
+    shadowMapSize: 512,
+    terrainCastShadow: false,
+    particleScale: 0.25,
+    cullDist: 210,
+  },
+};
+
+let currentQualityKey = 'high';
+let baseCampCulled = false;
+let shelterCulled = false;
+
+const qualityButtons = Array.from(document.querySelectorAll('.quality-btn'));
+const qualityHints = Array.from(document.querySelectorAll('.quality-hint'));
+
+function updateDistanceCulling(playerPos) {
+  const preset = QUALITY_PRESETS[currentQualityKey];
+  const cullOutSq = preset.cullDist * preset.cullDist;
+  const cullInSq = (preset.cullDist - 16) * (preset.cullDist - 16);
+
+  const distBaseSq = playerPos.distanceToSquared(baseCamp.campfirePosition);
+  if (!baseCampCulled && distBaseSq > cullOutSq) {
+    baseCampCulled = true;
+    baseCamp.setVisualCulled(true);
+  } else if (baseCampCulled && distBaseSq < cullInSq) {
+    baseCampCulled = false;
+    baseCamp.setVisualCulled(false);
+  }
+
+  const distShelterSq = playerPos.distanceToSquared(mountainShelter.position);
+  if (!shelterCulled && distShelterSq > cullOutSq) {
+    shelterCulled = true;
+    mountainShelter.setVisualCulled(true);
+  } else if (shelterCulled && distShelterSq < cullInSq) {
+    shelterCulled = false;
+    mountainShelter.setVisualCulled(false);
+  }
+}
+
+function applyGraphicsQuality(key, { silent = false, compile = true } = {}) {
+  const safeKey = QUALITY_PRESETS[key] ? key : 'high';
+  const preset = QUALITY_PRESETS[safeKey];
+  const shadowsChanged = renderer.shadowMap.enabled !== preset.shadowsEnabled;
+
+  currentQualityKey = safeKey;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, preset.maxPixelRatio));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+
+  renderer.shadowMap.enabled = preset.shadowsEnabled;
+  terrain.mesh.castShadow = preset.terrainCastShadow;
+  atmosphere.setQuality({
+    shadowsEnabled: preset.shadowsEnabled,
+    shadowMapSize: preset.shadowMapSize,
+    particleScale: preset.particleScale,
+  });
+  alpineSnow.setParticleScale(preset.particleScale);
+  mountainShelter.setParticleScale(preset.particleScale);
+
+  if (shadowsChanged) {
+    scene.traverse((obj) => {
+      if (!obj.material) return;
+      if (Array.isArray(obj.material)) {
+        for (let i = 0; i < obj.material.length; i++) {
+          obj.material[i].needsUpdate = true;
+        }
+      } else {
+        obj.material.needsUpdate = true;
+      }
+    });
+  }
+
+  // Zaktualizuj dystansowe ukrywanie odległych stref (baza / schronisko we mgle)
+  baseCampCulled = false;
+  shelterCulled = false;
+  baseCamp.setVisualCulled(false);
+  mountainShelter.setVisualCulled(false);
+  updateDistanceCulling(vehicle.chassisMesh.position);
+
+  for (let i = 0; i < qualityButtons.length; i++) {
+    qualityButtons[i].classList.toggle(
+      'is-active',
+      qualityButtons[i].dataset.quality === safeKey
+    );
+  }
+  for (let i = 0; i < qualityHints.length; i++) {
+    qualityHints[i].textContent = preset.hint;
+  }
+
+  try {
+    window.localStorage.setItem(QUALITY_STORAGE_KEY, safeKey);
+  } catch {
+    // Tryb prywatny / zablokowane localStorage — pomijamy zapis
+  }
+
+  if (compile) {
+    renderer.compile(scene, camera);
+  }
+  if (!silent) {
+    showToast(`> GRAFIKA: ${preset.label} (${preset.hint.toUpperCase()})`);
+  }
+}
+
+for (let i = 0; i < qualityButtons.length; i++) {
+  qualityButtons[i].addEventListener('click', () => {
+    const targetKey = qualityButtons[i].dataset.quality;
+    if (targetKey && targetKey !== currentQualityKey) {
+      applyGraphicsQuality(targetKey);
+    }
+  });
+}
+
+// Wczytaj zapisany profil grafiki (domyślnie Wysoka) przed wstępną kompilacją shaderów
+let savedQualityKey = 'high';
+try {
+  const stored = window.localStorage.getItem(QUALITY_STORAGE_KEY);
+  if (stored && QUALITY_PRESETS[stored]) {
+    savedQualityKey = stored;
+  }
+} catch {
+  savedQualityKey = 'high';
+}
+
 // Ustawienie początkowe kamery od razu za pojazdem (bez gwałtownego przeskoku na starcie)
 computeChaseTargets(desiredCamPos, desiredLookAt);
 camera.position.copy(desiredCamPos);
 currentLookAt.copy(desiredLookAt);
 camera.lookAt(currentLookAt);
 
-// Wstępna kompilacja wszystkich shaderów WebGL na starcie (eliminuje mikro-ścinki w trakcie jazdy)
-renderer.compile(scene, camera);
+// Zastosuj profil jakości i skompiluj wszystkie shadery WebGL na starcie (eliminuje mikro-ścinki w trakcie jazdy)
+applyGraphicsQuality(savedQualityKey, { silent: true, compile: true });
 
 // --- Obsługa zmiany rozmiaru okna ---
 window.addEventListener('resize', () => {
+  const preset = QUALITY_PRESETS[currentQualityKey];
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, preset.maxPixelRatio));
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
@@ -1213,6 +1439,7 @@ function animate() {
     snowState.snowfallIntensity
   );
   winch.update();
+  updateDistanceCulling(vehicle.chassisMesh.position);
   baseCamp.update(delta);
   mountainShelter.update(delta);
   checkpoints.update(delta, vehicle.chassisMesh.position);

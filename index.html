@@ -12,17 +12,17 @@
       <div class="top-left-dock">
         <section class="crt-panel hud-top-left">
           <div class="hud-header-row">
-            <span class="hud-label">CHECKPOINTY:</span>
+            <span class="hud-label" data-i18n="hudCheckpointsLabel">CHECKPOINTY:</span>
             <span id="hud-checkpoints" class="hud-value">0 / 10</span>
           </div>
 
           <div id="hud-cargo-row" class="hud-header-row hud-cargo-row is-hidden">
-            <span class="hud-label">TOWAR:</span>
+            <span class="hud-label" data-i18n="hudCargoLabel">TOWAR:</span>
             <span id="hud-cargo" class="hud-value">3 / 3</span>
           </div>
 
           <div class="hud-compass-row">
-            <div class="compass-dial" aria-label="Kierunek do kolejnego checkpointu">
+            <div class="compass-dial" aria-label="Kierunek do kolejnego checkpointu" data-i18n-aria="ariaCompass">
               <svg
                 id="hud-compass-arrow"
                 class="compass-arrow"
@@ -47,7 +47,7 @@
         </section>
 
         <!-- Terenowy przechyłomierz (ROLL + PITCH) w stylu technicznego instrumentu CRT -->
-        <section class="crt-panel hud-inclinometer" aria-label="Przechyłomierz 4x4">
+        <section class="crt-panel hud-inclinometer" aria-label="Przechyłomierz 4x4" data-i18n-aria="ariaInclinometer">
           <div class="inclinometer-pair">
             <!-- Przechył boczny (ROLL — sztuczny horyzont) -->
             <div id="hud-roll-box" class="inclino-gauge">
@@ -75,7 +75,7 @@
                 </svg>
               </div>
               <div class="inclino-readout">
-                <span class="inclino-label">BOK</span>
+                <span class="inclino-label" data-i18n="hudRollLabel">BOK</span>
                 <span id="hud-roll-val" class="inclino-deg">0°</span>
               </div>
             </div>
@@ -103,7 +103,7 @@
                 </svg>
               </div>
               <div class="inclino-readout">
-                <span class="inclino-label">STOK</span>
+                <span class="inclino-label" data-i18n="hudPitchLabel">STOK</span>
                 <span id="hud-pitch-val" class="inclino-deg">0°</span>
               </div>
             </div>
@@ -113,7 +113,7 @@
 
       <!-- Prawy górny róg: prostokąt MENU (głośność dźwięków gry) + ikonka radia Lo-Fi -->
       <div class="top-right-dock">
-        <aside class="menu-widget" id="menu-widget" aria-label="Menu pauzy i dźwięków gry">
+        <aside class="menu-widget" id="menu-widget" aria-label="Menu pauzy i dźwięków gry" data-i18n-aria="ariaMenu">
           <button id="hud-btn-menu" class="crt-panel menu-pill" type="button">
             <svg
               class="menu-icon"
@@ -126,61 +126,75 @@
               <line x1="2" y1="9" x2="18" y2="9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
               <line x1="2" y1="15" x2="18" y2="15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
             </svg>
-            <span class="menu-pill-text">MENU</span>
+            <span class="menu-pill-text" data-i18n="menuPill">MENU</span>
           </button>
 
           <div class="menu-dropdown-wrap">
             <div class="crt-panel menu-dropdown">
-              <div class="radio-menu-header">// DŹWIĘKI GRY //</div>
+              <div class="menu-dropdown-grid">
+                <div class="menu-col menu-col-audio">
+                  <div class="menu-section-title" data-i18n="menuAudioHeader">DŹWIĘKI GRY</div>
 
-              <div class="audio-slider-group">
-                <div class="audio-slider-label">
-                  <label for="vol-master">GŁOŚNOŚĆ OGÓLNA</label>
-                  <span id="vol-master-val">85%</span>
+                  <div class="audio-slider-group">
+                    <div class="audio-slider-label">
+                      <label for="vol-master" data-i18n="volMaster">GŁOŚNOŚĆ OGÓLNA</label>
+                      <span id="vol-master-val">85%</span>
+                    </div>
+                    <input id="vol-master" type="range" min="0" max="100" value="85" />
+                  </div>
+
+                  <div class="audio-slider-group">
+                    <div class="audio-slider-label">
+                      <label for="vol-engine" data-i18n="volEngine">SILNIK</label>
+                      <span id="vol-engine-val">100%</span>
+                    </div>
+                    <input id="vol-engine" type="range" min="0" max="100" value="100" />
+                  </div>
+
+                  <div class="audio-slider-group">
+                    <div class="audio-slider-label">
+                      <label for="vol-foley" data-i18n="volFoley">ZAWIESZENIE I OPONY</label>
+                      <span id="vol-foley-val">100%</span>
+                    </div>
+                    <input id="vol-foley" type="range" min="0" max="100" value="100" />
+                  </div>
+
+                  <div class="audio-slider-group">
+                    <div class="audio-slider-label">
+                      <label for="vol-ambient" data-i18n="volAmbient">LAS I NATURA</label>
+                      <span id="vol-ambient-val">100%</span>
+                    </div>
+                    <input id="vol-ambient" type="range" min="0" max="100" value="100" />
+                  </div>
+
+                  <button
+                    id="menu-btn-mute"
+                    class="radio-track-btn menu-mute-btn"
+                    type="button"
+                  >
+                    <span>[M] WYCISZ WSZYSTKO</span>
+                  </button>
                 </div>
-                <input id="vol-master" type="range" min="0" max="100" value="85" />
-              </div>
 
-              <div class="audio-slider-group">
-                <div class="audio-slider-label">
-                  <label for="vol-engine">SILNIK</label>
-                  <span id="vol-engine-val">100%</span>
+                <div class="menu-col menu-col-settings">
+                  <div class="quality-section">
+                    <div class="menu-section-title" data-i18n="menuGraphicsHeader">GRAFIKA</div>
+                    <div class="quality-segmented" role="group" aria-label="Jakość grafiki" data-i18n-aria="ariaQuality">
+                      <button class="quality-btn is-active" type="button" data-quality="high" data-i18n="qualityHigh">WYSOKA</button>
+                      <button class="quality-btn" type="button" data-quality="medium" data-i18n="qualityMedium">ŚREDNIA</button>
+                      <button class="quality-btn" type="button" data-quality="performance" data-i18n="qualityPerfShort">PERF</button>
+                    </div>
+                    <div class="quality-hint">Cienie 2K · Pełne detale</div>
+                  </div>
+
+                  <div class="quality-section">
+                    <div class="menu-section-title" data-i18n="menuLanguageHeader">JĘZYK</div>
+                    <div class="lang-segmented" role="group" aria-label="Język gry" data-i18n-aria="ariaLanguage">
+                      <button class="quality-btn lang-btn is-active" type="button" data-lang="pl">POLSKI</button>
+                      <button class="quality-btn lang-btn" type="button" data-lang="en">ENGLISH</button>
+                    </div>
+                  </div>
                 </div>
-                <input id="vol-engine" type="range" min="0" max="100" value="100" />
-              </div>
-
-              <div class="audio-slider-group">
-                <div class="audio-slider-label">
-                  <label for="vol-foley">ZAWIESZENIE I OPONY</label>
-                  <span id="vol-foley-val">100%</span>
-                </div>
-                <input id="vol-foley" type="range" min="0" max="100" value="100" />
-              </div>
-
-              <div class="audio-slider-group">
-                <div class="audio-slider-label">
-                  <label for="vol-ambient">LAS I NATURA</label>
-                  <span id="vol-ambient-val">100%</span>
-                </div>
-                <input id="vol-ambient" type="range" min="0" max="100" value="100" />
-              </div>
-
-              <button
-                id="menu-btn-mute"
-                class="radio-track-btn menu-mute-btn"
-                type="button"
-              >
-                <span>[M] WYCISZ WSZYSTKO</span>
-              </button>
-
-              <div class="quality-section quality-section-dropdown">
-                <div class="radio-menu-header">// GRAFIKA //</div>
-                <div class="quality-segmented" role="group" aria-label="Jakość grafiki">
-                  <button class="quality-btn is-active" type="button" data-quality="high">WYSOKA</button>
-                  <button class="quality-btn" type="button" data-quality="medium">ŚREDNIA</button>
-                  <button class="quality-btn" type="button" data-quality="performance">PERF</button>
-                </div>
-                <div class="quality-hint">Cienie 2K · Pełne detale</div>
               </div>
             </div>
           </div>
@@ -213,17 +227,17 @@
 
           <div class="radio-menu-wrap">
             <div class="crt-panel radio-menu">
-              <div class="radio-menu-header">// WYBIERZ KASETĘ LO-FI //</div>
+              <div class="radio-menu-header" data-i18n="radioHeader">KASETY LO-FI</div>
               <div id="radio-track-list" class="radio-track-list"></div>
               <button
                 id="radio-btn-off"
                 class="radio-track-btn radio-off-btn"
                 type="button"
               >
-                <span>× WYŁĄCZ RADIO</span>
+                <span data-i18n="radioOffBtn">× WYŁĄCZ RADIO</span>
               </button>
               <div class="radio-volume-row">
-                <label for="radio-volume">GŁOŚNOŚĆ</label>
+                <label for="radio-volume" data-i18n="radioVolume">GŁOŚNOŚĆ</label>
                 <input
                   id="radio-volume"
                   type="range"
@@ -240,15 +254,15 @@
       <!-- Lewy dolny róg: dyskretna legenda sterowania -->
       <section class="crt-panel hud-bottom-left">
         <div class="legend-grid">
-          <span><b>WASD</b> JAZDA</span>
-          <span><b>SPACJA</b> RĘCZNY</span>
-          <span><b>E / F</b> WYCIĄGARKA</span>
-          <span><b>G</b> 4x4 LIFT</span>
-          <span><b>L</b> ŚWIATŁA</span>
-          <span><b>K</b> PASEK LED</span>
-          <span><b>C</b> KAMERA</span>
-          <span><b>R</b> RESET</span>
-          <span><b>ESC</b> MENU</span>
+          <span><b>WASD</b> <span data-i18n="legendDrive">JAZDA</span></span>
+          <span><b data-i18n="legendSpaceKey">SPACJA</b> <span data-i18n="legendHandbrake">RĘCZNY</span></span>
+          <span><b>E / F</b> <span data-i18n="legendWinch">WYCIĄGARKA</span></span>
+          <span><b>G</b> <span data-i18n="legendLift">4x4 LIFT</span></span>
+          <span><b>L</b> <span data-i18n="legendLights">ŚWIATŁA</span></span>
+          <span><b>K</b> <span data-i18n="legendLed">PASEK LED</span></span>
+          <span><b>C</b> <span data-i18n="legendCamera">KAMERA</span></span>
+          <span><b>R</b> <span data-i18n="legendReset">RESET</span></span>
+          <span><b>ESC</b> <span data-i18n="legendMenu">MENU</span></span>
         </div>
       </section>
 
@@ -263,7 +277,7 @@
       <section id="hud-speed-panel" class="crt-panel hud-bottom-right">
         <div id="hud-ice-alert" class="ice-alert-pill is-hidden" aria-live="polite">
           <span class="ice-dot" aria-hidden="true"></span>
-          <span>❄ OBLODZENIE · ŚLISKO</span>
+          <span data-i18n="iceAlert">❄ OBLODZENIE · ŚLISKO</span>
         </div>
 
         <div id="hud-crawler-banner" class="crawler-banner">
@@ -275,7 +289,7 @@
           <div class="crawler-lift-track" aria-hidden="true">
             <div id="hud-crawler-fill" class="crawler-lift-fill"></div>
           </div>
-          <div id="hud-crawler-hint" class="crawler-hint">
+          <div id="hud-crawler-hint" class="crawler-hint" data-i18n="crawlerHint">
             REDUKTOR · MAX 15 KM/H
           </div>
         </div>
@@ -289,9 +303,9 @@
           <span></span><span></span><span></span><span></span><span></span>
         </div>
         <div class="lamp-row">
-          <button id="hud-btn-crawler" class="lamp-badge lamp-btn" type="button">[G] 4L LIFT</button>
-          <span id="hud-lamp-main" class="lamp-badge is-on">[L] ŚWIATŁA</span>
-          <span id="hud-lamp-led" class="lamp-badge">[K] LED</span>
+          <button id="hud-btn-crawler" class="lamp-badge lamp-btn" type="button" data-i18n="badgeCrawler">[G] 4L LIFT</button>
+          <span id="hud-lamp-main" class="lamp-badge is-on" data-i18n="badgeLights">[L] ŚWIATŁA</span>
+          <span id="hud-lamp-led" class="lamp-badge" data-i18n="badgeLed">[K] LED</span>
           <span id="hud-audio-badge" class="lamp-badge is-on">[M] AUDIO</span>
         </div>
       </section>
@@ -300,29 +314,37 @@
     <!-- Ekran startowy: wybór trybu jazdy (z przyczepą lub solo) -->
     <div id="start-overlay" class="summary-overlay" role="dialog" aria-modal="true">
       <div class="crt-panel summary-card">
-        <div class="summary-tag">// PRZYGOTOWANIE WYPRAWY 4x4 //</div>
-        <h1 class="summary-title">GÓRSKA PRZEPRAWA</h1>
-        <p class="summary-subtitle start-question">
+        <div class="summary-tag" data-i18n="startTag">PRZYGOTOWANIE WYPRAWY 4x4</div>
+        <h1 class="summary-title" data-i18n="startTitle">GÓRSKA PRZEPRAWA</h1>
+        <p class="summary-subtitle start-question" data-i18n="startQuestion">
           Czy chcesz podpiąć przyczepę z towarem?
         </p>
 
         <div class="modal-actions">
-          <button id="btn-mode-trailer" class="crt-button" type="button">
+          <button id="btn-mode-trailer" class="crt-button" type="button" data-i18n="startBtnTrailer">
             &gt; TAK (Z PRZYCZEPĄ)
           </button>
-          <button id="btn-mode-solo" class="crt-button crt-button-secondary" type="button">
+          <button id="btn-mode-solo" class="crt-button crt-button-secondary" type="button" data-i18n="startBtnSolo">
             &gt; NIE (JAZDA SOLO)
           </button>
         </div>
 
         <div class="quality-section quality-section-modal">
-          <div class="quality-modal-label">GRAFIKA</div>
-          <div class="quality-segmented" role="group" aria-label="Jakość grafiki">
-            <button class="quality-btn is-active" type="button" data-quality="high">WYSOKA</button>
-            <button class="quality-btn" type="button" data-quality="medium">ŚREDNIA</button>
-            <button class="quality-btn" type="button" data-quality="performance">PERFORMANCE</button>
+          <div class="quality-modal-label" data-i18n="qualityModalLabel">GRAFIKA</div>
+          <div class="quality-segmented" role="group" aria-label="Jakość grafiki" data-i18n-aria="ariaQuality">
+            <button class="quality-btn is-active" type="button" data-quality="high" data-i18n="qualityHigh">WYSOKA</button>
+            <button class="quality-btn" type="button" data-quality="medium" data-i18n="qualityMedium">ŚREDNIA</button>
+            <button class="quality-btn" type="button" data-quality="performance" data-i18n="qualityPerfFull">PERFORMANCE</button>
           </div>
           <div class="quality-hint">Cienie 2K · Pełne detale</div>
+        </div>
+
+        <div class="quality-section quality-section-modal quality-section-compact">
+          <div class="quality-modal-label" data-i18n="langModalLabel">JĘZYK / LANGUAGE</div>
+          <div class="lang-segmented" role="group" aria-label="Język gry" data-i18n-aria="ariaLanguage">
+            <button class="quality-btn lang-btn is-active" type="button" data-lang="pl">POLSKI</button>
+            <button class="quality-btn lang-btn" type="button" data-lang="en">ENGLISH</button>
+          </div>
         </div>
       </div>
     </div>
@@ -330,27 +352,35 @@
     <!-- Menu pauzy (klawisz ESC lub kliknięcie MENU w HUD) -->
     <div id="pause-overlay" class="summary-overlay is-hidden" role="dialog" aria-modal="true">
       <div class="crt-panel summary-card pause-card">
-        <div class="summary-tag">// PAUZA //</div>
-        <h1 class="summary-title">MENU WYPRAWY</h1>
-        <p class="summary-subtitle">
+        <div class="summary-tag" data-i18n="pauseTag">PAUZA</div>
+        <h1 class="summary-title" data-i18n="pauseTitle">MENU WYPRAWY</h1>
+        <p class="summary-subtitle" data-i18n="pauseSubtitle">
           Możesz wrócić na szlak lub rozpocząć wyprawę od nowa i zmienić tryb jazdy.
         </p>
 
         <div class="quality-section quality-section-pause">
-          <div class="quality-modal-label">JAKOŚĆ GRAFIKI</div>
-          <div class="quality-segmented" role="group" aria-label="Jakość grafiki">
-            <button class="quality-btn is-active" type="button" data-quality="high">WYSOKA</button>
-            <button class="quality-btn" type="button" data-quality="medium">ŚREDNIA</button>
-            <button class="quality-btn" type="button" data-quality="performance">PERFORMANCE</button>
+          <div class="quality-modal-label" data-i18n="qualityPauseLabel">JAKOŚĆ GRAFIKI</div>
+          <div class="quality-segmented" role="group" aria-label="Jakość grafiki" data-i18n-aria="ariaQuality">
+            <button class="quality-btn is-active" type="button" data-quality="high" data-i18n="qualityHigh">WYSOKA</button>
+            <button class="quality-btn" type="button" data-quality="medium" data-i18n="qualityMedium">ŚREDNIA</button>
+            <button class="quality-btn" type="button" data-quality="performance" data-i18n="qualityPerfFull">PERFORMANCE</button>
           </div>
           <div class="quality-hint">Cienie 2K · Pełne detale</div>
+
+          <div class="pause-section-divider"></div>
+
+          <div class="quality-modal-label" data-i18n="langModalLabel">JĘZYK / LANGUAGE</div>
+          <div class="lang-segmented" role="group" aria-label="Język gry" data-i18n-aria="ariaLanguage">
+            <button class="quality-btn lang-btn is-active" type="button" data-lang="pl">POLSKI</button>
+            <button class="quality-btn lang-btn" type="button" data-lang="en">ENGLISH</button>
+          </div>
         </div>
 
         <div class="modal-actions">
-          <button id="btn-pause-resume" class="crt-button" type="button">
+          <button id="btn-pause-resume" class="crt-button" type="button" data-i18n="pauseBtnResume">
             &gt; WZNÓW
           </button>
-          <button id="btn-pause-restart" class="crt-button crt-button-secondary" type="button">
+          <button id="btn-pause-restart" class="crt-button crt-button-secondary" type="button" data-i18n="pauseBtnRestart">
             &gt; ZACZNIJ OD NOWA
           </button>
         </div>
@@ -360,7 +390,7 @@
     <!-- Ekran podsumowania (ukończenie trasy lub pożar auta po wypadku / upadku w przepaść) -->
     <div id="summary-overlay" class="summary-overlay is-hidden" role="dialog" aria-modal="true">
       <div id="summary-card" class="crt-panel summary-card">
-        <div id="summary-tag" class="summary-tag">// WYPRAWA ZAKOŃCZONA //</div>
+        <div id="summary-tag" class="summary-tag">WYPRAWA ZAKOŃCZONA</div>
         <h1 id="summary-title" class="summary-title">SZCZYT OSIĄGNIĘTY</h1>
         <p id="summary-subtitle" class="summary-subtitle">
           Wszystkie górskie kapliczki zostały odnalezione w wieczornej mgle.
@@ -368,23 +398,23 @@
 
         <div class="summary-stats">
           <div class="summary-stat">
-            <span class="summary-stat-label">CZAS JAZDY</span>
+            <span class="summary-stat-label" data-i18n="summaryStatTime">CZAS JAZDY</span>
             <span id="summary-time" class="summary-stat-value">00:00.0</span>
           </div>
           <div class="summary-stat">
-            <span class="summary-stat-label">CHECKPOINTY</span>
+            <span class="summary-stat-label" data-i18n="summaryStatCheckpoints">CHECKPOINTY</span>
             <span id="summary-count" class="summary-stat-value">10 / 10</span>
           </div>
           <div class="summary-stat">
-            <span class="summary-stat-label">DYSTANS</span>
+            <span class="summary-stat-label" data-i18n="summaryStatDistance">DYSTANS</span>
             <span id="summary-distance" class="summary-stat-value">0 M</span>
           </div>
           <div class="summary-stat">
-            <span class="summary-stat-label">MAKS. PRĘDKOŚĆ</span>
+            <span class="summary-stat-label" data-i18n="summaryStatMaxSpeed">MAKS. PRĘDKOŚĆ</span>
             <span id="summary-max-speed" class="summary-stat-value">0 KM/H</span>
           </div>
           <div id="summary-cargo-stat" class="summary-stat summary-stat-wide is-hidden">
-            <span class="summary-stat-label">DOWIEZIONY TOWAR</span>
+            <span class="summary-stat-label" data-i18n="summaryStatCargo">DOWIEZIONY TOWAR</span>
             <span id="summary-cargo" class="summary-stat-value">3 / 3</span>
           </div>
         </div>

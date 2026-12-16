@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+import { t } from './i18n.js';
 import { TERRAIN_SIZE } from './terrain.js';
 
 const MAX_TREE_RANGE = 25.0; // zasięg szukania drzewa przed maską
@@ -532,11 +533,9 @@ export function createWinch({
         reeling,
         anchorType,
         distance: Math.round(getCableLength()),
-        prompt: '[F] ZWIJAJ LINĘ | [E] ODCZEP',
+        prompt: t('winchAttachedPrompt'),
         subLabel:
-          anchorType === 'ground'
-            ? 'KOTWICA TERENOWA (85%)'
-            : 'DRZEWO (100%)',
+          anchorType === 'ground' ? t('winchGroundSub') : t('winchTreeSub'),
       };
     }
 
@@ -547,8 +546,8 @@ export function createWinch({
         reeling: false,
         anchorType: 'tree',
         distance: Math.round(cand.distance),
-        prompt: '[E] ZACZEP O DRZEWO',
-        subLabel: `${Math.round(cand.distance)} M · [SHIFT+E] KOTWICA`,
+        prompt: t('winchTreePrompt'),
+        subLabel: t('winchTreeCandidateSub', { dist: Math.round(cand.distance) }),
       };
     }
 
@@ -557,8 +556,8 @@ export function createWinch({
       reeling: false,
       anchorType: 'ground',
       distance: Math.round(cand.distance),
-      prompt: '[E] WBIJ KOTWICĘ W TEREN',
-      subLabel: `NA WPROST ${Math.round(cand.distance)} M`,
+      prompt: t('winchGroundPrompt'),
+      subLabel: t('winchGroundCandidateSub', { dist: Math.round(cand.distance) }),
     };
   }
 

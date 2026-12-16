@@ -14,6 +14,19 @@ import { createVehicle } from './vehicle.js';
 import { createTrailer } from './trailer.js';
 import { createWinch } from './winch.js';
 import { createEffects, LOFI_TRACKS } from './effects.js';
+import {
+  applyDomTranslations,
+  getLang,
+  loadSavedLang,
+  setLang,
+  t,
+  translateCheckpointName,
+  translateIceZone,
+  translateTrackSubtitle,
+} from './i18n.js';
+
+// Wczytaj zapisany język (domyślnie polski)
+loadSavedLang();
 
 // --- Scena, kamera i renderer ---
 const scene = new THREE.Scene();
@@ -88,10 +101,10 @@ const alpineSnow = createAlpineSnow({
   scene,
   getTerrainHeight: terrain.getHeight,
   onBogWarning() {
-    showToast('> ZAKOPUJESZ SIĘ W ŚNIEGU! UŻYJ [G] 4x4 LIFT LUB WYCIĄGARKI [E/F]');
+    showToast(t('toastSnowBog'));
   },
   onIceWarning(zoneLabel) {
-    showToast(`> UWAGA: OBLODZENIE (${zoneLabel}) — ŚLISKA DROGA! ZWOLNIJ LUB WŁĄCZ [G] 4x4 LOW`);
+    showToast(t('toastIce', { zone: translateIceZone(zoneLabel) }));
   },
 });
 
@@ -113,19 +126,11 @@ const vehicle = createVehicle({
     pendingWreckReason = reason;
     // Krótkie 1.8 s opóźnienie, żeby zobaczyć jak auto zajmuje się ogniem i rozświetla las
     pendingWreckSummaryTimer = 1.8;
-    showToast(
-      reason === 'fall'
-        ? '> UPADEK W PRZEPAŚĆ — POŻAR!'
-        : '> KRYTYCZNE UDERZENIE — POŻAR SILNIKA!'
-    );
+    showToast(reason === 'fall' ? t('toastWreckFall') : t('toastWreckCrash'));
   },
   onCrawlerModeChange(enabled) {
     effects.playAirLift(enabled);
-    showToast(
-      enabled
-        ? '> TRYB 4x4 LOW + LIFT (+28 CM, MAX 15 KM/H)'
-        : '> POWRÓT DO TRYBU 4H STANDARD'
-    );
+    showToast(enabled ? t('toastCrawlerOn') : t('toastCrawlerOff'));
   },
   onResetUpright() {
     if (winch) winch.detach();
@@ -241,26 +246,32 @@ function syncRadioUi(activeIndex, isMuted) {
     hudElements.radioTitle.textContent =
       activeIndex >= 0
         ? LOFI_TRACKS[activeIndex].title.replace(/^\d+\s*\/\/\s*/, '')
-        : 'WYŁĄCZONE';
+        : t('radioOffStatus');
   }
   if (hudElements.radioEq) {
     hudElements.radioEq.classList.toggle('is-playing', isPlaying);
   }
   for (let i = 0; i < radioTrackButtons.length; i++) {
     radioTrackButtons[i].classList.toggle('is-active', i === activeIndex);
+    const subEl = radioTrackButtons[i].querySelector('.radio-track-sub');
+    if (subEl) {
+      subEl.textContent = translateTrackSubtitle(i, LOFI_TRACKS[i].subtitle);
+    }
   }
   if (hudElements.radioBtnOff) {
     hudElements.radioBtnOff.classList.toggle('is-active', activeIndex < 0);
   }
   if (hudElements.audioBadge) {
     hudElements.audioBadge.classList.toggle('is-on', !isMuted);
-    hudElements.audioBadge.textContent = isMuted ? '[M] CISZA' : '[M] AUDIO';
+    hudElements.audioBadge.textContent = isMuted
+      ? t('badgeAudioOff')
+      : t('badgeAudioOn');
   }
   if (hudElements.menuBtnMute) {
     hudElements.menuBtnMute.classList.toggle('is-active', isMuted);
     hudElements.menuBtnMute.innerHTML = isMuted
-      ? '<span>[M] WŁĄCZ DŹWIĘK</span>'
-      : '<span>[M] WYCISZ WSZYSTKO</span>';
+      ? `<span>${t('menuUnmuteAll')}</span>`
+      : `<span>${t('menuMuteAll')}</span>`;
   }
 }
 
@@ -361,11 +372,7 @@ const winch = createWinch({
   getTerrainHeight: terrain.getHeight,
   onAttach(type) {
     effects.playWinchAttach(type === 'ground');
-    showToast(
-      type === 'ground'
-        ? '> KOTWICA TERENOWA WBITA W SKARPĘ (85% SIŁY)'
-        : '> LINA ZACZEPIONA O DRZEWO (100% SIŁY)'
-    );
+    showToast(type === 'ground' ? t('toastWinchGround') : t('toastWinchTree'));
   },
   onDetach() {
     effects.playWinchDetach();
@@ -417,7 +424,7 @@ function startExpedition(withTrailer) {
       onCargoChange(count, total) {
         updateCargoHud(count, total);
         if (count < total) {
-          showToast(`> UWAGA: SKRZYNIA WYPADŁA! TOWAR: ${count} / ${total}`);
+          showToast(t('toastCargoDropped', { count, total }));
         }
       },
     });
@@ -425,7 +432,7 @@ function startExpedition(withTrailer) {
       hudElements.cargoRow.classList.remove('is-hidden');
     }
     updateCargoHud(trailer.getCargoOnBoardCount(), trailer.totalCargoCount);
-    showToast('> PRZYCZEPA PODPIĘTA · TOWAR: 3 / 3');
+    showToast(t('toastTrailerAttached'));
   }
 
   gamePhase = 'playing';
@@ -523,7 +530,12 @@ function respawnAtLastCheckpoint() {
     if (trailer) {
       trailer.recoverBehindVehicle(true);
     }
-    showToast(`> POWRÓT DO CHECKPOINTU: #${lastCp.index + 1} ${lastCp.name.toUpperCase()}`);
+    showToast(
+      t('toastRespawnCp', {
+        num: lastCp.index + 1,
+        name: translateCheckpointName(lastCp.name).toUpperCase(),
+      })
+    );
   } else {
     // Jeśli auto uległo awarii przed 1. kapliczką — wracamy bezpiecznie na polanę startową w bazie
     vehicle.teleportTo(0, 0, 0);
@@ -531,7 +543,7 @@ function respawnAtLastCheckpoint() {
     if (trailer) {
       trailer.recoverBehindVehicle(true);
     }
-    showToast('> POWRÓT NA START (BAZA OBOZOWA)');
+    showToast(t('toastRespawnBase'));
   }
 
   vehicle.setControlsEnabled(true);
@@ -554,48 +566,57 @@ function respawnAtLastCheckpoint() {
   }
 }
 
-function openSummary({ isWreck = false, reason = null }) {
-  if (!hudElements.summaryOverlay) return;
-  gamePhase = 'ended';
-  vehicle.setControlsEnabled(false);
-  hudElements.summaryOverlay.classList.toggle('is-wreck', isWreck);
+let lastSummaryState = null;
+
+function renderSummaryText() {
+  if (!lastSummaryState) return;
+  const { isWreck, reason } = lastSummaryState;
 
   if (isWreck) {
     if (hudElements.summaryTag) {
       hudElements.summaryTag.textContent =
         reason === 'fall'
-          ? '// UPADEK W PRZEPAŚĆ — POŻAR //'
-          : '// AWARIA POJAZDU — POŻAR SILNIKA //';
+          ? t('summaryWreckFallTag')
+          : t('summaryWreckCrashTag');
     }
     if (hudElements.summaryTitle) {
-      hudElements.summaryTitle.textContent = 'AUTO STANĘŁO W OGNIU';
+      hudElements.summaryTitle.textContent = t('summaryWreckTitle');
     }
     if (hudElements.summarySubtitle) {
       hudElements.summarySubtitle.textContent =
         reason === 'fall'
-          ? 'Terenówka spadła ze stromego zbocza i stanęła w płomieniach. Możesz wrócić do ostatniego checkpointu lub zacząć od nowa.'
-          : 'Zbyt mocne uderzenie zniszczyło silnik i wywołało pożar. Możesz wrócić do ostatniego checkpointu lub zacząć od nowa.';
+          ? t('summaryWreckFallSubtitle')
+          : t('summaryWreckCrashSubtitle');
     }
     if (hudElements.btnRespawnCheckpoint) {
       const lastCp = checkpoints.getLastCapturedCheckpoint();
       hudElements.btnRespawnCheckpoint.classList.remove('is-hidden');
-      hudElements.btnRespawnCheckpoint.textContent = lastCp
-        ? `> WRÓĆ DO CHECKPOINTU (#${lastCp.index + 1} ${lastCp.name.toUpperCase()})`
-        : '> WRÓĆ NA START (BAZA)';
+      if (lastCp) {
+        const cpName = translateCheckpointName(lastCp.name).toUpperCase();
+        hudElements.btnRespawnCheckpoint.textContent = '';
+        hudElements.btnRespawnCheckpoint.append(
+          `${t('summaryBtnRespawnCpPrefix')} `
+        );
+        const badge = document.createElement('span');
+        badge.className = 'btn-cp-name';
+        badge.textContent = `(#${lastCp.index + 1} ${cpName})`;
+        hudElements.btnRespawnCheckpoint.append(badge);
+      } else {
+        hudElements.btnRespawnCheckpoint.textContent = t('summaryBtnRespawnBase');
+      }
     }
     if (hudElements.btnReplay) {
       hudElements.btnReplay.classList.add('crt-button-secondary');
     }
   } else {
     if (hudElements.summaryTag) {
-      hudElements.summaryTag.textContent = '// WYPRAWA ZAKOŃCZONA //';
+      hudElements.summaryTag.textContent = t('summaryWinTag');
     }
     if (hudElements.summaryTitle) {
-      hudElements.summaryTitle.textContent = 'SZCZYT OSIĄGNIĘTY';
+      hudElements.summaryTitle.textContent = t('summaryWinTitle');
     }
     if (hudElements.summarySubtitle) {
-      hudElements.summarySubtitle.textContent =
-        'Wszystkie górskie kapliczki zostały odnalezione w wieczornej mgle.';
+      hudElements.summarySubtitle.textContent = t('summaryWinSubtitle');
     }
     if (hudElements.btnRespawnCheckpoint) {
       hudElements.btnRespawnCheckpoint.classList.add('is-hidden');
@@ -606,8 +627,17 @@ function openSummary({ isWreck = false, reason = null }) {
   }
 
   if (hudElements.btnReplay) {
-    hudElements.btnReplay.textContent = '> ZACZNIJ OD NOWA';
+    hudElements.btnReplay.textContent = t('summaryBtnReplay');
   }
+}
+
+function openSummary({ isWreck = false, reason = null }) {
+  if (!hudElements.summaryOverlay) return;
+  gamePhase = 'ended';
+  vehicle.setControlsEnabled(false);
+  hudElements.summaryOverlay.classList.toggle('is-wreck', isWreck);
+  lastSummaryState = { isWreck, reason };
+  renderSummaryText();
   if (hudElements.summaryTime) {
     hudElements.summaryTime.textContent = formatTime(runTimeSeconds, true);
   }
@@ -641,7 +671,11 @@ const checkpoints = createCheckpoints({
       hudElements.checkpoints.textContent = `${collected} / ${total}`;
     }
     effects.playCheckpointChime();
-    showToast(`> ZALICZONO: ${name.toUpperCase()}`);
+    showToast(
+      t('toastCheckpointCaptured', {
+        name: translateCheckpointName(name).toUpperCase(),
+      })
+    );
   },
   onComplete() {
     openSummary({ isWreck: false });
@@ -723,7 +757,13 @@ function devTeleportToCheckpoint(index) {
     camera.lookAt(currentLookAt);
   }
 
-  showToast(`> [DEV TP] #${index + 1} ${cp.name.toUpperCase()} (S = ${Math.round(spawnS)} M)`);
+  showToast(
+    t('toastDevTp', {
+      num: index + 1,
+      name: translateCheckpointName(cp.name).toUpperCase(),
+      s: Math.round(spawnS),
+    })
+  );
 }
 
 window.addEventListener('keydown', (event) => {
@@ -808,7 +848,9 @@ function updateHud(delta) {
       hudElements.distance.textContent = `${Math.round(dist)} M`;
     }
     if (hudElements.targetName) {
-      hudElements.targetName.textContent = active.name.toUpperCase();
+      hudElements.targetName.textContent = translateCheckpointName(
+        active.name
+      ).toUpperCase();
     }
 
     // Kierunek względem przodu pojazdu (forwardDir zrzutowany na XZ) z płynnym obrotem strzałki
@@ -832,7 +874,7 @@ function updateHud(delta) {
       hudElements.compassArrow.style.transform = `rotate(${smoothCompassDeg.toFixed(1)}deg)`;
     }
   } else {
-    if (hudElements.targetName) hudElements.targetName.textContent = 'TRASA UKOŃCZONA';
+    if (hudElements.targetName) hudElements.targetName.textContent = t('hudRouteComplete');
     if (hudElements.distance) hudElements.distance.textContent = '0 M';
   }
 
@@ -910,8 +952,8 @@ function updateHud(delta) {
   }
   if (hudElements.crawlerLabel) {
     hudElements.crawlerLabel.textContent = inCrawler
-      ? '▲ 4x4 LOW · LIFT'
-      : '4H STANDARD';
+      ? t('crawlerActive')
+      : t('crawlerStandard');
   }
   if (hudElements.crawlerCm) {
     hudElements.crawlerCm.textContent = `+${Math.round(liftPct * 28)} CM`;
@@ -1128,11 +1170,7 @@ function setCameraMode(mode, notify = true) {
   }
 
   if (notify) {
-    showToast(
-      isCockpit
-        ? '> KAMERA: WNĘTRZE KABINY [C]'
-        : '> KAMERA: WIDOK ZZA AUTA [C]'
-    );
+    showToast(isCockpit ? t('toastCameraCockpit') : t('toastCameraChase'));
   }
 }
 
@@ -1208,8 +1246,8 @@ function computeChaseTargets(outPos, outLook) {
 const QUALITY_STORAGE_KEY = 'autumn-offroad-quality';
 const QUALITY_PRESETS = {
   high: {
-    label: 'WYSOKA',
-    hint: 'Cienie 2K · Pełne detale',
+    labelKey: 'qualityHigh',
+    hintKey: 'qualityHighHint',
     maxPixelRatio: 1.5,
     shadowsEnabled: true,
     shadowMapSize: 2048,
@@ -1218,8 +1256,8 @@ const QUALITY_PRESETS = {
     cullDist: 340,
   },
   medium: {
-    label: 'ŚREDNIA',
-    hint: 'Cienie 1K · Bez cieni terenu',
+    labelKey: 'qualityMedium',
+    hintKey: 'qualityMediumHint',
     maxPixelRatio: 1.0,
     shadowsEnabled: true,
     shadowMapSize: 1024,
@@ -1228,8 +1266,8 @@ const QUALITY_PRESETS = {
     cullDist: 260,
   },
   performance: {
-    label: 'PERFORMANCE',
-    hint: 'Bez cieni · Maks. płynność (starsze PC)',
+    labelKey: 'qualityPerfFull',
+    hintKey: 'qualityPerfHint',
     maxPixelRatio: 0.85,
     shadowsEnabled: false,
     shadowMapSize: 512,
@@ -1243,8 +1281,9 @@ let currentQualityKey = 'high';
 let baseCampCulled = false;
 let shelterCulled = false;
 
-const qualityButtons = Array.from(document.querySelectorAll('.quality-btn'));
+const qualityButtons = Array.from(document.querySelectorAll('.quality-btn[data-quality]'));
 const qualityHints = Array.from(document.querySelectorAll('.quality-hint'));
+const langButtons = Array.from(document.querySelectorAll('.lang-btn[data-lang]'));
 
 function updateDistanceCulling(playerPos) {
   const preset = QUALITY_PRESETS[currentQualityKey];
@@ -1315,8 +1354,9 @@ function applyGraphicsQuality(key, { silent = false, compile = true } = {}) {
       qualityButtons[i].dataset.quality === safeKey
     );
   }
+  const hintText = t(preset.hintKey);
   for (let i = 0; i < qualityHints.length; i++) {
-    qualityHints[i].textContent = preset.hint;
+    qualityHints[i].textContent = hintText;
   }
 
   try {
@@ -1329,7 +1369,39 @@ function applyGraphicsQuality(key, { silent = false, compile = true } = {}) {
     renderer.compile(scene, camera);
   }
   if (!silent) {
-    showToast(`> GRAFIKA: ${preset.label} (${preset.hint.toUpperCase()})`);
+    showToast(
+      t('toastQualityChanged', {
+        label: t(preset.labelKey),
+        hint: hintText.toUpperCase(),
+      })
+    );
+  }
+}
+
+function applyLanguage(lang, { silent = false } = {}) {
+  const activeLang = setLang(lang);
+  applyDomTranslations();
+
+  for (let i = 0; i < langButtons.length; i++) {
+    langButtons[i].classList.toggle(
+      'is-active',
+      langButtons[i].dataset.lang === activeLang
+    );
+  }
+
+  // Zsynchronizuj dynamiczne napisy zależne od języka (radio, jakość, podsumowanie)
+  const preset = QUALITY_PRESETS[currentQualityKey];
+  if (preset) {
+    const hintText = t(preset.hintKey);
+    for (let i = 0; i < qualityHints.length; i++) {
+      qualityHints[i].textContent = hintText;
+    }
+  }
+  syncRadioUi(effects.getTrackIndex(), effects.isMuted());
+  renderSummaryText();
+
+  if (!silent) {
+    showToast(t('toastLangChanged'));
   }
 }
 
@@ -1338,6 +1410,15 @@ for (let i = 0; i < qualityButtons.length; i++) {
     const targetKey = qualityButtons[i].dataset.quality;
     if (targetKey && targetKey !== currentQualityKey) {
       applyGraphicsQuality(targetKey);
+    }
+  });
+}
+
+for (let i = 0; i < langButtons.length; i++) {
+  langButtons[i].addEventListener('click', () => {
+    const targetLang = langButtons[i].dataset.lang;
+    if (targetLang && targetLang !== getLang()) {
+      applyLanguage(targetLang);
     }
   });
 }
@@ -1359,7 +1440,8 @@ camera.position.copy(desiredCamPos);
 currentLookAt.copy(desiredLookAt);
 camera.lookAt(currentLookAt);
 
-// Zastosuj profil jakości i skompiluj wszystkie shadery WebGL na starcie (eliminuje mikro-ścinki w trakcie jazdy)
+// Zastosuj język (domyślnie PL) oraz profil jakości i skompiluj shadery WebGL na starcie
+applyLanguage(getLang(), { silent: true });
 applyGraphicsQuality(savedQualityKey, { silent: true, compile: true });
 
 // --- Obsługa zmiany rozmiaru okna ---

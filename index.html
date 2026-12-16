@@ -3,7 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Offroad 3D — Górska Wyprawa</title>
+    <title>Frostline</title>
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/favicon.png" />
   </head>
   <body>
     <!-- Minimalistyczny HUD w stylu zielonego terminala CRT / Fallout Pip-Boy -->
@@ -111,8 +113,37 @@
         </section>
       </div>
 
-      <!-- Prawy górny róg: prostokąt MENU (głośność dźwięków gry) + ikonka radia Lo-Fi -->
+      <!-- Prawy górny róg: pełny ekran + MENU (audio/grafika/język) + radio Lo-Fi -->
       <div class="top-right-dock">
+        <button
+          id="hud-btn-fullscreen"
+          class="crt-panel menu-pill fullscreen-pill"
+          type="button"
+          aria-label="Włącz tryb pełnoekranowy"
+          title="Alt+Enter"
+        >
+          <svg
+            id="hud-fs-icon-enter"
+            class="menu-icon"
+            viewBox="0 0 20 20"
+            width="16"
+            height="16"
+            aria-hidden="true"
+          >
+            <path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <svg
+            id="hud-fs-icon-exit"
+            class="menu-icon is-hidden"
+            viewBox="0 0 20 20"
+            width="16"
+            height="16"
+            aria-hidden="true"
+          >
+            <path d="M7 3v4H3M17 7h-4V3M13 17v-4h4M3 13h4v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+
         <aside class="menu-widget" id="menu-widget" aria-label="Menu pauzy i dźwięków gry" data-i18n-aria="ariaMenu">
           <button id="hud-btn-menu" class="crt-panel menu-pill" type="button">
             <svg
@@ -193,6 +224,11 @@
                       <button class="quality-btn lang-btn is-active" type="button" data-lang="pl">POLSKI</button>
                       <button class="quality-btn lang-btn" type="button" data-lang="en">ENGLISH</button>
                     </div>
+                  </div>
+
+                  <div class="quality-section">
+                    <div class="menu-section-title" data-i18n="menuDisplayHeader">EKRAN</div>
+                    <button class="quality-btn fs-toggle-btn" type="button">PEŁNY EKRAN</button>
                   </div>
                 </div>
               </div>
@@ -315,7 +351,7 @@
     <div id="start-overlay" class="summary-overlay" role="dialog" aria-modal="true">
       <div class="crt-panel summary-card">
         <div class="summary-tag" data-i18n="startTag">PRZYGOTOWANIE WYPRAWY 4x4</div>
-        <h1 class="summary-title" data-i18n="startTitle">GÓRSKA PRZEPRAWA</h1>
+        <h1 class="summary-title" data-i18n="startTitle">FROSTLINE</h1>
         <p class="summary-subtitle start-question" data-i18n="startQuestion">
           Czy chcesz podpiąć przyczepę z towarem?
         </p>
@@ -345,6 +381,10 @@
             <button class="quality-btn lang-btn is-active" type="button" data-lang="pl">POLSKI</button>
             <button class="quality-btn lang-btn" type="button" data-lang="en">ENGLISH</button>
           </div>
+
+          <div class="pause-section-divider"></div>
+
+          <button class="quality-btn fs-toggle-btn" type="button">PEŁNY EKRAN</button>
         </div>
       </div>
     </div>
@@ -374,6 +414,10 @@
             <button class="quality-btn lang-btn is-active" type="button" data-lang="pl">POLSKI</button>
             <button class="quality-btn lang-btn" type="button" data-lang="en">ENGLISH</button>
           </div>
+
+          <div class="pause-section-divider"></div>
+
+          <button class="quality-btn fs-toggle-btn" type="button">PEŁNY EKRAN</button>
         </div>
 
         <div class="modal-actions">

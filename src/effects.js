@@ -1977,12 +1977,26 @@ export function createEffects({
     }
   }
 
+  function suspendAudio() {
+    if (audioCtx && audioCtx.state === 'running') {
+      audioCtx.suspend().catch(() => {});
+    }
+  }
+
+  function resumeAudio() {
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+  }
+
   return {
     dust,
     tracks: LOFI_TRACKS,
     foleyStats,
     update,
     initAudio,
+    suspendAudio,
+    resumeAudio,
     playCheckpointChime,
     playCrashIgnition,
     playAirLift,

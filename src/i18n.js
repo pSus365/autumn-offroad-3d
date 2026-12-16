@@ -39,7 +39,7 @@ const TRACK_SUBTITLES = {
 
 const DICT = {
   pl: {
-    pageTitle: 'Offroad 3D — Górska Wyprawa',
+    pageTitle: 'Frostline',
 
     // Top-left HUD
     hudCheckpointsLabel: 'CHECKPOINTY:',
@@ -53,6 +53,8 @@ const DICT = {
     ariaRadio: 'Radio Lo-Fi',
     ariaQuality: 'Jakość grafiki',
     ariaLanguage: 'Język gry',
+    ariaFullscreenEnter: 'Włącz tryb pełnoekranowy',
+    ariaFullscreenExit: 'Wyjdź z trybu pełnoekranowego',
 
     // Top-right menu & radio
     menuPill: 'MENU',
@@ -65,6 +67,9 @@ const DICT = {
     menuUnmuteAll: '[M] WŁĄCZ DŹWIĘK',
     menuGraphicsHeader: 'GRAFIKA',
     menuLanguageHeader: 'JĘZYK',
+    menuDisplayHeader: 'EKRAN',
+    btnFullscreenEnter: 'PEŁNY EKRAN',
+    btnFullscreenExit: 'OKNO',
     radioHeader: 'KASETY LO-FI',
     radioOffBtn: '× WYŁĄCZ RADIO',
     radioOffStatus: 'WYŁĄCZONE',
@@ -116,7 +121,7 @@ const DICT = {
 
     // Start overlay
     startTag: 'PRZYGOTOWANIE WYPRAWY 4x4',
-    startTitle: 'GÓRSKA PRZEPRAWA',
+    startTitle: 'FROSTLINE',
     startQuestion: 'Czy chcesz podpiąć przyczepę z towarem?',
     startBtnTrailer: '> TAK (Z PRZYCZEPĄ)',
     startBtnSolo: '> NIE (JAZDA SOLO)',
@@ -167,10 +172,12 @@ const DICT = {
     toastCameraChase: '> KAMERA: WIDOK ZZA AUTA [C]',
     toastQualityChanged: '> GRAFIKA: {label} ({hint})',
     toastLangChanged: '> JĘZYK: POLSKI',
+    toastFullscreenOn: '> TRYB PEŁNOEKRANOWY: WŁ.',
+    toastFullscreenOff: '> TRYB PEŁNOEKRANOWY: WYŁ.',
   },
 
   en: {
-    pageTitle: 'Offroad 3D — Mountain Expedition',
+    pageTitle: 'Frostline',
 
     // Top-left HUD
     hudCheckpointsLabel: 'CHECKPOINTS:',
@@ -184,6 +191,8 @@ const DICT = {
     ariaRadio: 'Lo-Fi Radio',
     ariaQuality: 'Graphics quality',
     ariaLanguage: 'Game language',
+    ariaFullscreenEnter: 'Enter fullscreen mode',
+    ariaFullscreenExit: 'Exit fullscreen mode',
 
     // Top-right menu & radio
     menuPill: 'MENU',
@@ -196,6 +205,9 @@ const DICT = {
     menuUnmuteAll: '[M] UNMUTE AUDIO',
     menuGraphicsHeader: 'GRAPHICS',
     menuLanguageHeader: 'LANGUAGE',
+    menuDisplayHeader: 'DISPLAY',
+    btnFullscreenEnter: 'FULLSCREEN',
+    btnFullscreenExit: 'WINDOWED',
     radioHeader: 'LO-FI TAPES',
     radioOffBtn: '× TURN OFF RADIO',
     radioOffStatus: 'OFF',
@@ -247,7 +259,7 @@ const DICT = {
 
     // Start overlay
     startTag: '4x4 EXPEDITION PREP',
-    startTitle: 'MOUNTAIN CROSSING',
+    startTitle: 'FROSTLINE',
     startQuestion: 'Do you want to hitch the cargo trailer?',
     startBtnTrailer: '> YES (WITH TRAILER)',
     startBtnSolo: '> NO (SOLO DRIVE)',
@@ -298,6 +310,8 @@ const DICT = {
     toastCameraChase: '> CAMERA: CHASE VIEW [C]',
     toastQualityChanged: '> GRAPHICS: {label} ({hint})',
     toastLangChanged: '> LANGUAGE: ENGLISH',
+    toastFullscreenOn: '> FULLSCREEN MODE: ON',
+    toastFullscreenOff: '> FULLSCREEN MODE: OFF',
   },
 };
 

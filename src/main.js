@@ -38,7 +38,10 @@ const camera = new THREE.PerspectiveCamera(
   1200
 );
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  powerPreference: 'high-performance',
+});
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
@@ -767,6 +770,12 @@ function devTeleportToCheckpoint(index) {
 }
 
 window.addEventListener('keydown', (event) => {
+  if (event.altKey && event.code === 'Enter' && !event.repeat) {
+    event.preventDefault();
+    toggleFullscreen();
+    return;
+  }
+
   if (event.code === 'Escape' && !event.repeat) {
     if (gamePhase === 'playing') {
       openPauseMenu();
@@ -1399,11 +1408,81 @@ function applyLanguage(lang, { silent = false } = {}) {
   }
   syncRadioUi(effects.getTrackIndex(), effects.isMuted());
   renderSummaryText();
+  syncFullscreenUi();
 
   if (!silent) {
     showToast(t('toastLangChanged'));
   }
 }
+
+// --- Tryb pełnoekranowy (przycisk w HUD, w menu, w pauzie oraz skrót Alt+Enter) ---
+const hudBtnFullscreen = document.getElementById('hud-btn-fullscreen');
+const hudFsIconEnter = document.getElementById('hud-fs-icon-enter');
+const hudFsIconExit = document.getElementById('hud-fs-icon-exit');
+const fsToggleButtons = Array.from(document.querySelectorAll('.fs-toggle-btn'));
+
+function isFullscreenActive() {
+  return Boolean(
+    document.fullscreenElement || document.webkitFullscreenElement
+  );
+}
+
+function syncFullscreenUi() {
+  const active = isFullscreenActive();
+  if (hudBtnFullscreen) {
+    hudBtnFullscreen.classList.toggle('is-active', active);
+    hudBtnFullscreen.setAttribute(
+      'aria-label',
+      active ? t('ariaFullscreenExit') : t('ariaFullscreenEnter')
+    );
+  }
+  if (hudFsIconEnter) hudFsIconEnter.classList.toggle('is-hidden', active);
+  if (hudFsIconExit) hudFsIconExit.classList.toggle('is-hidden', !active);
+
+  const label = active ? t('btnFullscreenExit') : t('btnFullscreenEnter');
+  for (let i = 0; i < fsToggleButtons.length; i++) {
+    fsToggleButtons[i].textContent = label;
+    fsToggleButtons[i].classList.toggle('is-active', active);
+  }
+}
+
+function toggleFullscreen() {
+  const el = document.documentElement;
+  if (!isFullscreenActive()) {
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (req) {
+      Promise.resolve(req.call(el)).catch(() => {});
+    }
+  } else {
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (exit) {
+      Promise.resolve(exit.call(document)).catch(() => {});
+    }
+  }
+}
+
+function onFullscreenChange() {
+  syncFullscreenUi();
+  onWindowResize();
+  showToast(isFullscreenActive() ? t('toastFullscreenOn') : t('toastFullscreenOff'));
+}
+
+if (hudBtnFullscreen) {
+  hudBtnFullscreen.addEventListener('click', () => {
+    toggleFullscreen();
+    hudBtnFullscreen.blur();
+  });
+}
+
+for (let i = 0; i < fsToggleButtons.length; i++) {
+  fsToggleButtons[i].addEventListener('click', () => {
+    toggleFullscreen();
+    fsToggleButtons[i].blur();
+  });
+}
+
+document.addEventListener('fullscreenchange', onFullscreenChange);
+document.addEventListener('webkitfullscreenchange', onFullscreenChange);
 
 for (let i = 0; i < qualityButtons.length; i++) {
   qualityButtons[i].addEventListener('click', () => {
@@ -1445,20 +1524,49 @@ applyLanguage(getLang(), { silent: true });
 applyGraphicsQuality(savedQualityKey, { silent: true, compile: true });
 
 // --- Obsługa zmiany rozmiaru okna ---
-window.addEventListener('resize', () => {
+function onWindowResize() {
   const preset = QUALITY_PRESETS[currentQualityKey];
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, preset.maxPixelRatio));
   renderer.setSize(window.innerWidth, window.innerHeight);
-});
+}
+window.addEventListener('resize', onWindowResize);
 
 // --- Pętla główna (sterowanie + fizyka 120 Hz + podklatkowa interpolacja + kamera) ---
 const clock = new THREE.Clock();
 const FIXED_TIME_STEP = 1 / 120;
+let rafId = 0;
+let isLoopRunning = false;
+let isDisposed = false;
+
+function releaseStuckInputs() {
+  vehicle.input.forward = false;
+  vehicle.input.backward = false;
+  vehicle.input.left = false;
+  vehicle.input.right = false;
+  vehicle.input.handbrake = false;
+  cameraState.isDragging = false;
+}
+
+function stopLoop() {
+  if (rafId) {
+    cancelAnimationFrame(rafId);
+    rafId = 0;
+  }
+  isLoopRunning = false;
+}
+
+function startLoop() {
+  if (isDisposed || isLoopRunning || document.hidden) return;
+  isLoopRunning = true;
+  clock.start();
+  rafId = requestAnimationFrame(animate);
+}
 
 function animate() {
-  requestAnimationFrame(animate);
+  if (isDisposed || !isLoopRunning) return;
+  rafId = requestAnimationFrame(animate);
 
   const delta = Math.min(clock.getDelta(), 0.05);
 
@@ -1531,4 +1639,78 @@ function animate() {
   renderer.render(scene, camera);
 }
 
-animate();
+// --- Cykl życia karty przeglądarki (pauza rAF + Web Audio w tle, brak throttlingu po powrocie) ---
+function onVisibilityChange() {
+  if (isDisposed) return;
+  if (document.hidden) {
+    releaseStuckInputs();
+    stopLoop();
+    effects.suspendAudio();
+  } else {
+    effects.resumeAudio();
+    // Odśwież wymiary bufora WebGL po powrocie z tła (zapobiega rozjechaniu swapchaina w Chromium/macOS)
+    onWindowResize();
+    startLoop();
+  }
+}
+
+function onWindowBlur() {
+  releaseStuckInputs();
+}
+
+function onContextLost(event) {
+  event.preventDefault();
+  stopLoop();
+}
+
+function onContextRestored() {
+  if (isDisposed) return;
+  applyGraphicsQuality(currentQualityKey, { silent: true, compile: true });
+  startLoop();
+}
+
+function cleanupResources() {
+  if (isDisposed) return;
+  isDisposed = true;
+  stopLoop();
+  releaseStuckInputs();
+
+  document.removeEventListener('visibilitychange', onVisibilityChange);
+  document.removeEventListener('fullscreenchange', onFullscreenChange);
+  document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+  window.removeEventListener('blur', onWindowBlur);
+  window.removeEventListener('resize', onWindowResize);
+  window.removeEventListener('pagehide', cleanupResources);
+  renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+  renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+
+  if (trailer) {
+    trailer.dispose();
+    trailer = null;
+  }
+  vehicle.dispose();
+  effects.dispose();
+  renderer.dispose();
+  if (typeof renderer.forceContextLoss === 'function') {
+    try {
+      renderer.forceContextLoss();
+    } catch {
+      // Kontext już zwolniony
+    }
+  }
+  if (renderer.domElement.parentNode) {
+    renderer.domElement.parentNode.removeChild(renderer.domElement);
+  }
+}
+
+document.addEventListener('visibilitychange', onVisibilityChange);
+window.addEventListener('blur', onWindowBlur);
+window.addEventListener('pagehide', cleanupResources);
+renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(cleanupResources);
+}
+
+startLoop();

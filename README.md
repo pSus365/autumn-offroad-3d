@@ -1,4 +1,4 @@
-# Autumn Offroad 3D
+# Frostline
 
 A procedural 3D off-road expedition driving game built with **Vanilla JavaScript (ES Modules)**, **Three.js**, **cannon-es**, **Web Audio API**, and **Vite**.
 

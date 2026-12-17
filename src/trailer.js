@@ -1306,17 +1306,42 @@ export function createTrailer({
     }
   }
 
+  function disposeObjectResources(roots) {
+    const geos = new Set();
+    const mats = new Set();
+    for (let r = 0; r < roots.length; r++) {
+      const root = roots[r];
+      if (!root) continue;
+      root.traverse((obj) => {
+        if (obj.geometry) geos.add(obj.geometry);
+        if (obj.material) {
+          if (Array.isArray(obj.material)) {
+            for (let m = 0; m < obj.material.length; m++) {
+              mats.add(obj.material[m]);
+            }
+          } else {
+            mats.add(obj.material);
+          }
+        }
+      });
+    }
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+  }
+
   /**
-   * Całkowicie usuwa przyczepkę, jej koła, 3 skrzynie, więź haka oraz materiały kontaktowe
-   * ze sceny Three.js i świata fizycznego cannon-es.
+   * Całkowicie usuwa przyczepkę, jej koła, 3 skrzynie, więź haka, materiały kontaktowe
+   * oraz zwalnia bufory geometrii i materiały WebGL (zero wycieku VRAM między przejazdami).
    */
   function dispose() {
     world.removeConstraint(hitchConstraint);
     trailerVehicle.removeFromWorld(world);
 
+    const visualRoots = [trailerMesh];
     for (let i = 0; i < crates.length; i++) {
       world.removeBody(crates[i].body);
       scene.remove(crates[i].mesh);
+      visualRoots.push(crates[i].mesh);
     }
 
     for (let i = 0; i < contactMaterials.length; i++) {
@@ -1326,7 +1351,10 @@ export function createTrailer({
     scene.remove(trailerMesh);
     for (let i = 0; i < wheelMeshes.length; i++) {
       scene.remove(wheelMeshes[i]);
+      visualRoots.push(wheelMeshes[i]);
     }
+
+    disposeObjectResources(visualRoots);
   }
 
   // Wstępna synchronizacja pozycji przed pierwszą klatką

@@ -770,6 +770,12 @@ function devTeleportToCheckpoint(index) {
 }
 
 window.addEventListener('keydown', (event) => {
+  if (event.code === 'F3' && !event.repeat) {
+    event.preventDefault();
+    toggleFpsOverlay();
+    return;
+  }
+
   if (event.altKey && event.code === 'Enter' && !event.repeat) {
     event.preventDefault();
     toggleFullscreen();
@@ -805,6 +811,19 @@ window.addEventListener('keydown', (event) => {
   }
 });
 
+const hudTextCache = Object.create(null);
+let lastLitBars = -1;
+let lastCrawlerFillWidth = '';
+let lastCompassHalfDeg = Number.NaN;
+let lastRollHalfDeg = Number.NaN;
+let lastPitchHalfDeg = Number.NaN;
+
+function setHudText(key, el, value) {
+  if (!el || hudTextCache[key] === value) return;
+  hudTextCache[key] = value;
+  el.textContent = value;
+}
+
 function updateHud(delta) {
   const isRunActive =
     gamePhase === 'playing' &&
@@ -832,9 +851,7 @@ function updateHud(delta) {
   }
 
   // Licznik czasu
-  if (hudElements.timer) {
-    hudElements.timer.textContent = formatTime(runTimeSeconds, false);
-  }
+  setHudText('timer', hudElements.timer, formatTime(runTimeSeconds, false));
 
   // Wygaszanie powiadomienia o zaliczeniu kapliczki (czyszczenie treści od razu zwęża panel do domyślnego rozmiaru)
   if (toastTimer > 0) {
@@ -853,14 +870,12 @@ function updateHud(delta) {
     const tz = active.position.z - carPos.z;
     const dist = Math.hypot(tx, tz);
 
-    if (hudElements.distance) {
-      hudElements.distance.textContent = `${Math.round(dist)} M`;
-    }
-    if (hudElements.targetName) {
-      hudElements.targetName.textContent = translateCheckpointName(
-        active.name
-      ).toUpperCase();
-    }
+    setHudText('distance', hudElements.distance, `${Math.round(dist)} M`);
+    setHudText(
+      'targetName',
+      hudElements.targetName,
+      translateCheckpointName(active.name).toUpperCase()
+    );
 
     // Kierunek względem przodu pojazdu (forwardDir zrzutowany na XZ) z płynnym obrotem strzałki
     const rightX = -forwardDir.z;
@@ -880,11 +895,15 @@ function updateHud(delta) {
     }
 
     if (hudElements.compassArrow) {
-      hudElements.compassArrow.style.transform = `rotate(${smoothCompassDeg.toFixed(1)}deg)`;
+      const q = Math.round(smoothCompassDeg * 2);
+      if (q !== lastCompassHalfDeg) {
+        lastCompassHalfDeg = q;
+        hudElements.compassArrow.style.transform = `rotate(${(q * 0.5).toFixed(1)}deg)`;
+      }
     }
   } else {
-    if (hudElements.targetName) hudElements.targetName.textContent = t('hudRouteComplete');
-    if (hudElements.distance) hudElements.distance.textContent = '0 M';
+    setHudText('targetName', hudElements.targetName, t('hudRouteComplete'));
+    setHudText('distance', hudElements.distance, '0 M');
   }
 
   // Przechyłomierz terenówki 4x4 (przechył boczny ROLL + nachylenie stoku PITCH)
@@ -907,12 +926,14 @@ function updateHud(delta) {
   const clampedPitchVis = THREE.MathUtils.clamp(smoothPitchDeg, -65, 65);
 
   if (hudElements.rollIcon) {
-    hudElements.rollIcon.style.transform = `rotate(${clampedRollVis.toFixed(1)}deg)`;
+    const q = Math.round(clampedRollVis * 2);
+    if (q !== lastRollHalfDeg) {
+      lastRollHalfDeg = q;
+      hudElements.rollIcon.style.transform = `rotate(${(q * 0.5).toFixed(1)}deg)`;
+    }
   }
-  if (hudElements.rollVal) {
-    const absRoll = Math.round(Math.abs(smoothRollDeg));
-    hudElements.rollVal.textContent = `${absRoll}°`;
-  }
+  const absRoll = Math.round(Math.abs(smoothRollDeg));
+  setHudText('rollVal', hudElements.rollVal, `${absRoll}°`);
   if (hudElements.rollBox) {
     const absR = Math.abs(smoothRollDeg);
     hudElements.rollBox.classList.toggle('is-warn', absR >= 20 && absR < 32);
@@ -921,13 +942,18 @@ function updateHud(delta) {
 
   if (hudElements.pitchIcon) {
     // Maska po prawej stronie — dodatni kąt (podjazd) unosi przód w górę (obrót przeciwnie do wskazówek)
-    hudElements.pitchIcon.style.transform = `rotate(${(-clampedPitchVis).toFixed(1)}deg)`;
+    const q = Math.round(-clampedPitchVis * 2);
+    if (q !== lastPitchHalfDeg) {
+      lastPitchHalfDeg = q;
+      hudElements.pitchIcon.style.transform = `rotate(${(q * 0.5).toFixed(1)}deg)`;
+    }
   }
-  if (hudElements.pitchVal) {
-    const roundedPitch = Math.round(smoothPitchDeg);
-    hudElements.pitchVal.textContent =
-      roundedPitch > 0 ? `+${roundedPitch}°` : `${roundedPitch}°`;
-  }
+  const roundedPitch = Math.round(smoothPitchDeg);
+  setHudText(
+    'pitchVal',
+    hudElements.pitchVal,
+    roundedPitch > 0 ? `+${roundedPitch}°` : `${roundedPitch}°`
+  );
   if (hudElements.pitchBox) {
     const absP = Math.abs(smoothPitchDeg);
     hudElements.pitchBox.classList.toggle('is-warn', absP >= 20 && absP < 32);
@@ -939,15 +965,16 @@ function updateHud(delta) {
   if (isRunActive && speedKmh > maxSpeedKmh) {
     maxSpeedKmh = speedKmh;
   }
-  if (hudElements.speed) {
-    hudElements.speed.textContent = String(speedKmh).padStart(2, '0');
-  }
+  setHudText('speed', hudElements.speed, String(speedKmh).padStart(2, '0'));
   const litBars = Math.min(
     hudElements.speedBars.length,
     Math.round((speedKmh / 55) * hudElements.speedBars.length)
   );
-  for (let i = 0; i < hudElements.speedBars.length; i++) {
-    hudElements.speedBars[i].classList.toggle('is-lit', i < litBars);
+  if (litBars !== lastLitBars) {
+    lastLitBars = litBars;
+    for (let i = 0; i < hudElements.speedBars.length; i++) {
+      hudElements.speedBars[i].classList.toggle('is-lit', i < litBars);
+    }
   }
 
   // Stan trybu 4x4 LOW + LIFT (pneumatyczny pasek prześwitu)
@@ -959,16 +986,22 @@ function updateHud(delta) {
   if (hudElements.btnCrawler) {
     hudElements.btnCrawler.classList.toggle('is-on', inCrawler);
   }
-  if (hudElements.crawlerLabel) {
-    hudElements.crawlerLabel.textContent = inCrawler
-      ? t('crawlerActive')
-      : t('crawlerStandard');
-  }
-  if (hudElements.crawlerCm) {
-    hudElements.crawlerCm.textContent = `+${Math.round(liftPct * 28)} CM`;
-  }
+  setHudText(
+    'crawlerLabel',
+    hudElements.crawlerLabel,
+    inCrawler ? t('crawlerActive') : t('crawlerStandard')
+  );
+  setHudText(
+    'crawlerCm',
+    hudElements.crawlerCm,
+    `+${Math.round(liftPct * 28)} CM`
+  );
   if (hudElements.crawlerFill) {
-    hudElements.crawlerFill.style.width = `${(liftPct * 100).toFixed(1)}%`;
+    const wStr = `${(liftPct * 100).toFixed(1)}%`;
+    if (wStr !== lastCrawlerFillWidth) {
+      lastCrawlerFillWidth = wStr;
+      hudElements.crawlerFill.style.width = wStr;
+    }
   }
 
   // Stan oblodzenia drogi (Wysoka Grań / Alpejski Zakręt)
@@ -995,14 +1028,12 @@ function updateHud(delta) {
         'is-ground',
         !ws.attached && ws.anchorType === 'ground'
       );
-      if (hudElements.winchPrompt) {
-        hudElements.winchPrompt.textContent = ws.prompt;
-      }
-      if (hudElements.winchMeta) {
-        hudElements.winchMeta.textContent = ws.attached
-          ? `${ws.subLabel} · ${ws.distance} M`
-          : ws.subLabel;
-      }
+      setHudText('winchPrompt', hudElements.winchPrompt, ws.prompt);
+      setHudText(
+        'winchMeta',
+        hudElements.winchMeta,
+        ws.attached ? `${ws.subLabel} · ${ws.distance} M` : ws.subLabel
+      );
     }
   }
 
@@ -1257,12 +1288,12 @@ const QUALITY_PRESETS = {
   high: {
     labelKey: 'qualityHigh',
     hintKey: 'qualityHighHint',
-    maxPixelRatio: 1.5,
+    maxPixelRatio: 1.25,
     shadowsEnabled: true,
-    shadowMapSize: 2048,
+    shadowMapSize: 1536,
     terrainCastShadow: true,
     particleScale: 1.0,
-    cullDist: 340,
+    cullDist: 310,
   },
   medium: {
     labelKey: 'qualityMedium',
@@ -1272,7 +1303,7 @@ const QUALITY_PRESETS = {
     shadowMapSize: 1024,
     terrainCastShadow: false,
     particleScale: 0.55,
-    cullDist: 260,
+    cullDist: 240,
   },
   performance: {
     labelKey: 'qualityPerfFull',
@@ -1282,7 +1313,7 @@ const QUALITY_PRESETS = {
     shadowMapSize: 512,
     terrainCastShadow: false,
     particleScale: 0.25,
-    cullDist: 210,
+    cullDist: 195,
   },
 };
 
@@ -1316,6 +1347,9 @@ function updateDistanceCulling(playerPos) {
     shelterCulled = false;
     mountainShelter.setVisualCulled(false);
   }
+
+  terrain.updateVisibility(playerPos, preset.cullDist);
+  environment.updateVisibility(playerPos, preset.cullDist);
 }
 
 function applyGraphicsQuality(key, { silent = false, compile = true } = {}) {
@@ -1328,7 +1362,7 @@ function applyGraphicsQuality(key, { silent = false, compile = true } = {}) {
   renderer.setSize(window.innerWidth, window.innerHeight);
 
   renderer.shadowMap.enabled = preset.shadowsEnabled;
-  terrain.mesh.castShadow = preset.terrainCastShadow;
+  terrain.setCastShadow(preset.terrainCastShadow);
   atmosphere.setQuality({
     shadowsEnabled: preset.shadowsEnabled,
     shadowMapSize: preset.shadowMapSize,
@@ -1533,12 +1567,37 @@ function onWindowResize() {
 }
 window.addEventListener('resize', onWindowResize);
 
-// --- Pętla główna (sterowanie + fizyka 120 Hz + podklatkowa interpolacja + kamera) ---
-const clock = new THREE.Clock();
+// --- Pętla główna (VSync rAF timestamp + fizyka 120 Hz + podklatkowa interpolacja + kamera) ---
 const FIXED_TIME_STEP = 1 / 120;
 let rafId = 0;
 let isLoopRunning = false;
 let isDisposed = false;
+let prevRafTimeMs = 0;
+
+// Opcjonalny licznik FPS / czasu klatki pod klawiszem [F3] (ukryty domyślnie)
+const fpsBadgeEl = document.getElementById('hud-fps-badge');
+let showFpsOverlay = false;
+let fpsFrames = 0;
+let fpsAccumMs = 0;
+let fpsWorstMs = 0;
+let fpsCpuAccumMs = 0;
+let fpsRenderAccumMs = 0;
+const glDebugInfo = renderer.getContext().getExtension('WEBGL_debug_renderer_info');
+const gpuRendererName = glDebugInfo
+  ? String(renderer.getContext().getParameter(glDebugInfo.UNMASKED_RENDERER_WEBGL))
+  : 'WebGL';
+
+function toggleFpsOverlay() {
+  showFpsOverlay = !showFpsOverlay;
+  if (fpsBadgeEl) {
+    fpsBadgeEl.classList.toggle('is-hidden', !showFpsOverlay);
+  }
+  fpsFrames = 0;
+  fpsAccumMs = 0;
+  fpsWorstMs = 0;
+  fpsCpuAccumMs = 0;
+  fpsRenderAccumMs = 0;
+}
 
 function releaseStuckInputs() {
   vehicle.input.forward = false;
@@ -1555,20 +1614,28 @@ function stopLoop() {
     rafId = 0;
   }
   isLoopRunning = false;
+  prevRafTimeMs = 0;
 }
 
 function startLoop() {
   if (isDisposed || isLoopRunning || document.hidden) return;
   isLoopRunning = true;
-  clock.start();
+  prevRafTimeMs = 0;
   rafId = requestAnimationFrame(animate);
 }
 
-function animate() {
+function animate(nowMs) {
   if (isDisposed || !isLoopRunning) return;
   rafId = requestAnimationFrame(animate);
 
-  const delta = Math.min(clock.getDelta(), 0.05);
+  // VSync-aligned delta bezpośrednio z timestampu requestAnimationFrame (zero drgań od scheduling-jitteru!)
+  let rawDtMs = prevRafTimeMs > 0 ? nowMs - prevRafTimeMs : 16.6667;
+  prevRafTimeMs = nowMs;
+  if (rawDtMs <= 0 || rawDtMs > 120) {
+    rawDtMs = 16.6667;
+  }
+  const delta = Math.min(rawDtMs * 0.001, 0.05);
+  const tFrameStart = performance.now();
 
   if (gamePhase !== 'paused') {
     vehicle.updateControls(delta);
@@ -1636,7 +1703,53 @@ function animate() {
   effects.update(delta, water.getState(), winch.isReeling(), snowState);
   updateHud(delta);
 
+  const tBeforeRender = performance.now();
   renderer.render(scene, camera);
+  const tAfterRender = performance.now();
+
+  fpsFrames++;
+  fpsAccumMs += rawDtMs;
+  if (rawDtMs > fpsWorstMs) fpsWorstMs = rawDtMs;
+  fpsCpuAccumMs += tBeforeRender - tFrameStart;
+  fpsRenderAccumMs += tAfterRender - tBeforeRender;
+
+  if (fpsAccumMs >= 400) {
+    const fps = Math.round((fpsFrames * 1000) / fpsAccumMs);
+    const avgMs = (fpsAccumMs / fpsFrames).toFixed(1);
+    const maxMs = fpsWorstMs.toFixed(0);
+    const cpuMs = (fpsCpuAccumMs / fpsFrames).toFixed(1);
+    const renMs = (fpsRenderAccumMs / fpsFrames).toFixed(1);
+    const calls = renderer.info.render.calls;
+    const trisK = Math.round(renderer.info.render.triangles / 1000);
+    const w = renderer.domElement.width;
+    const h = renderer.domElement.height;
+    window.__FROSTLINE_PERF__ = {
+      fps,
+      avgMs: Number(avgMs),
+      maxMs: Number(maxMs),
+      cpuMs: Number(cpuMs),
+      renMs: Number(renMs),
+      calls,
+      tris: renderer.info.render.triangles,
+      programs: renderer.info.programs ? renderer.info.programs.length : 0,
+      width: w,
+      height: h,
+      quality: currentQualityKey,
+      gpu: gpuRendererName,
+    };
+    if (showFpsOverlay && fpsBadgeEl) {
+      const shortGpu = gpuRendererName
+        .replace(/^ANGLE\s*\(/i, '')
+        .replace(/\)$/, '')
+        .slice(0, 38);
+      fpsBadgeEl.textContent = `${fps} FPS · ${avgMs}ms (MAX ${maxMs}) | CPU ${cpuMs} · GL ${renMs} | ${calls} CALLS · ${trisK}K TRIS · ${w}×${h} · ${shortGpu}`;
+    }
+    fpsFrames = 0;
+    fpsAccumMs = 0;
+    fpsWorstMs = 0;
+    fpsCpuAccumMs = 0;
+    fpsRenderAccumMs = 0;
+  }
 }
 
 // --- Cykl życia karty przeglądarki (pauza rAF + Web Audio w tle, brak throttlingu po powrocie) ---

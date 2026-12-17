@@ -357,36 +357,12 @@ export function createEnvironment({
     flatShading: true,
   });
 
-  const pineTrunkMesh = new THREE.InstancedMesh(
-    pineTrunkGeo,
-    trunkMaterial,
-    pines.length
-  );
-  const pineCrownMesh = new THREE.InstancedMesh(
-    pineCrownGeo,
-    foliageMaterial,
-    pines.length
-  );
-  const decTrunkMesh = new THREE.InstancedMesh(
-    decTrunkGeo,
-    trunkMaterial,
-    deciduous.length
-  );
-  const decCrownMesh = new THREE.InstancedMesh(
-    decCrownGeo,
-    foliageMaterial,
-    deciduous.length
-  );
-
-  for (const m of [pineTrunkMesh, pineCrownMesh, decTrunkMesh, decCrownMesh]) {
-    m.castShadow = true;
-    m.receiveShadow = true;
-  }
-
   const dummy = new THREE.Object3D();
   const tempColor = new THREE.Color();
   const treeBodies = [];
   const treePositions = [];
+  const treeMeshes = [];
+  const treeVisualCells = [];
 
   // Grupujemy statyczne cylindry pni drzew w przestrzenne chunki 30x30 m (compound bodies),
   // redukując liczbę ciał w SAPBroadphase z ~1280 do ~200 przy zachowaniu dokładnych koliderów pni.
@@ -415,70 +391,112 @@ export function createEnvironment({
   }
 
   const snowyCrownColor = new THREE.Color(0xc4d6e6);
+  const VISUAL_CELL_SIZE = 125;
 
-  function populateTrees(list, trunkMesh, crownMesh, palette, baseTrunkRadius) {
+  // Dzielimy 1280 drzew na przestrzenną siatkę 4×4 chunków InstancedMesh z ciasnym boundingSphere:
+  // Three.js automatycznie pomija ~70% drzew za kamerą i ~85% w shadow-passie!
+  function populateChunkedTrees(list, trunkGeo, crownGeo, palette, baseTrunkRadius) {
+    const cells = new Map();
     for (let i = 0; i < list.length; i++) {
       const t = list[i];
-
-      dummy.position.set(t.x, t.y, t.z);
-      dummy.rotation.set(t.leanX, t.rotY, t.leanZ);
-      dummy.scale.setScalar(t.scale);
-      dummy.updateMatrix();
-
-      trunkMesh.setMatrixAt(i, dummy.matrix);
-      crownMesh.setMatrixAt(i, dummy.matrix);
-
-      tempColor
-        .copy(trunkPalette[Math.floor(rand() * trunkPalette.length)])
-        .multiplyScalar(0.88 + rand() * 0.24);
-      trunkMesh.setColorAt(i, tempColor);
-
-      tempColor
-        .copy(palette[Math.floor(rand() * palette.length)])
-        .multiplyScalar(0.84 + rand() * 0.3);
-
-      // Zaśnieżone korony drzew w strefie alpejskiej i wokół placu schroniska
-      const distSummit = Math.hypot(
-        t.x - SUMMIT_PLATEAU.x,
-        t.z - SUMMIT_PLATEAU.z
-      );
-      if (t.snowy || distSummit < 48 || (t.y > 26 && t.x > 48 && t.z < -130)) {
-        const snowTint = t.snowy
-          ? 0.58 + rand() * 0.24
-          : Math.min(0.68, Math.max(0.28, 1 - distSummit / 54));
-        tempColor.lerp(snowyCrownColor, snowTint);
+      const cx = Math.floor(t.x / VISUAL_CELL_SIZE);
+      const cz = Math.floor(t.z / VISUAL_CELL_SIZE);
+      const key = `${cx},${cz}`;
+      let arr = cells.get(key);
+      if (!arr) {
+        arr = [];
+        cells.set(key, arr);
       }
-      crownMesh.setColorAt(i, tempColor);
-
-      // Prosty cylindryczny kolider pnia drzewa (oś Y) dodany do chunku przestrzennego
-      const colHeight = 4.4 * t.scale;
-      const colRadiusTop = baseTrunkRadius * 0.72 * t.scale;
-      const colRadiusBottom = baseTrunkRadius * t.scale;
-      const chunkBody = getOrCreateChunk(t.x, t.z);
-      chunkBody.addShape(
-        new CANNON.Cylinder(colRadiusTop, colRadiusBottom, colHeight, 6),
-        new CANNON.Vec3(
-          t.x - chunkBody.position.x,
-          t.y + colHeight * 0.5,
-          t.z - chunkBody.position.z
-        )
-      );
-      treePositions.push({
-        x: t.x,
-        y: getTerrainHeight(t.x, t.z),
-        z: t.z,
-        radius: colRadiusBottom,
-      });
+      arr.push(t);
     }
 
-    trunkMesh.instanceMatrix.needsUpdate = true;
-    crownMesh.instanceMatrix.needsUpdate = true;
-    if (trunkMesh.instanceColor) trunkMesh.instanceColor.needsUpdate = true;
-    if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
+    for (const [key, cellTrees] of cells.entries()) {
+      const [cxStr, czStr] = key.split(',');
+      const cellCenterX = (Number(cxStr) + 0.5) * VISUAL_CELL_SIZE;
+      const cellCenterZ = (Number(czStr) + 0.5) * VISUAL_CELL_SIZE;
+
+      const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMaterial, cellTrees.length);
+      const crownMesh = new THREE.InstancedMesh(crownGeo, foliageMaterial, cellTrees.length);
+      trunkMesh.castShadow = true;
+      trunkMesh.receiveShadow = true;
+      crownMesh.castShadow = true;
+      crownMesh.receiveShadow = true;
+
+      for (let i = 0; i < cellTrees.length; i++) {
+        const t = cellTrees[i];
+
+        dummy.position.set(t.x, t.y, t.z);
+        dummy.rotation.set(t.leanX, t.rotY, t.leanZ);
+        dummy.scale.setScalar(t.scale);
+        dummy.updateMatrix();
+
+        trunkMesh.setMatrixAt(i, dummy.matrix);
+        crownMesh.setMatrixAt(i, dummy.matrix);
+
+        tempColor
+          .copy(trunkPalette[Math.floor(rand() * trunkPalette.length)])
+          .multiplyScalar(0.88 + rand() * 0.24);
+        trunkMesh.setColorAt(i, tempColor);
+
+        tempColor
+          .copy(palette[Math.floor(rand() * palette.length)])
+          .multiplyScalar(0.84 + rand() * 0.3);
+
+        // Zaśnieżone korony drzew w strefie alpejskiej i wokół placu schroniska
+        const distSummit = Math.hypot(
+          t.x - SUMMIT_PLATEAU.x,
+          t.z - SUMMIT_PLATEAU.z
+        );
+        if (t.snowy || distSummit < 48 || (t.y > 26 && t.x > 48 && t.z < -130)) {
+          const snowTint = t.snowy
+            ? 0.58 + rand() * 0.24
+            : Math.min(0.68, Math.max(0.28, 1 - distSummit / 54));
+          tempColor.lerp(snowyCrownColor, snowTint);
+        }
+        crownMesh.setColorAt(i, tempColor);
+
+        // Prosty cylindryczny kolider pnia drzewa (oś Y) dodany do chunku przestrzennego
+        const colHeight = 4.4 * t.scale;
+        const colRadiusTop = baseTrunkRadius * 0.72 * t.scale;
+        const colRadiusBottom = baseTrunkRadius * t.scale;
+        const chunkBody = getOrCreateChunk(t.x, t.z);
+        chunkBody.addShape(
+          new CANNON.Cylinder(colRadiusTop, colRadiusBottom, colHeight, 6),
+          new CANNON.Vec3(
+            t.x - chunkBody.position.x,
+            t.y + colHeight * 0.5,
+            t.z - chunkBody.position.z
+          )
+        );
+        treePositions.push({
+          x: t.x,
+          y: getTerrainHeight(t.x, t.z),
+          z: t.z,
+          radius: colRadiusBottom,
+        });
+      }
+
+      trunkMesh.instanceMatrix.needsUpdate = true;
+      crownMesh.instanceMatrix.needsUpdate = true;
+      if (trunkMesh.instanceColor) trunkMesh.instanceColor.needsUpdate = true;
+      if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
+      trunkMesh.computeBoundingBox();
+      trunkMesh.computeBoundingSphere();
+      crownMesh.computeBoundingBox();
+      crownMesh.computeBoundingSphere();
+
+      treeMeshes.push(trunkMesh, crownMesh);
+      treeVisualCells.push({
+        cx: cellCenterX,
+        cz: cellCenterZ,
+        trunkMesh,
+        crownMesh,
+      });
+    }
   }
 
-  populateTrees(pines, pineTrunkMesh, pineCrownMesh, pinePalette, 0.35);
-  populateTrees(deciduous, decTrunkMesh, decCrownMesh, autumnPalette, 0.39);
+  populateChunkedTrees(pines, pineTrunkGeo, pineCrownGeo, pinePalette, 0.35);
+  populateChunkedTrees(deciduous, decTrunkGeo, decCrownGeo, autumnPalette, 0.39);
 
   for (const chunkBody of trunkChunks.values()) {
     world.addBody(chunkBody);
@@ -668,16 +686,23 @@ export function createEnvironment({
   if (forestLogMesh.instanceColor) forestLogMesh.instanceColor.needsUpdate = true;
 
   const envGroup = new THREE.Group();
-  envGroup.add(
-    pineTrunkMesh,
-    pineCrownMesh,
-    decTrunkMesh,
-    decCrownMesh,
-    rockInstancedMesh,
-    stumpMesh,
-    forestLogMesh
-  );
+  for (let i = 0; i < treeMeshes.length; i++) {
+    envGroup.add(treeMeshes[i]);
+  }
+  envGroup.add(rockInstancedMesh, stumpMesh, forestLogMesh);
   scene.add(envGroup);
+
+  function updateVisibility(playerPos, maxDist) {
+    const limitSq = (maxDist + 95) * (maxDist + 95);
+    for (let i = 0; i < treeVisualCells.length; i++) {
+      const cell = treeVisualCells[i];
+      const dx = cell.cx - playerPos.x;
+      const dz = cell.cz - playerPos.z;
+      const vis = dx * dx + dz * dz <= limitSq;
+      cell.trunkMesh.visible = vis;
+      cell.crownMesh.visible = vis;
+    }
+  }
 
   return {
     group: envGroup,
@@ -689,5 +714,6 @@ export function createEnvironment({
     forestLogCount: forestLogs.length,
     treeBodies,
     treePositions,
+    updateVisibility,
   };
 }

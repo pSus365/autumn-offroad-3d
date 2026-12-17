@@ -1157,10 +1157,8 @@ export function createBaseCamp({ scene, world, groundMaterial, getTerrainHeight 
   pBase.position.y = -0.59;
   porchLanternPivot.add(pBase);
 
-  const porchLanternLight = new THREE.PointLight(0xffa43c, 22, 17, 1.48);
-  porchLanternLight.position.set(0, -0.48, 0.15);
-  porchLanternLight.castShadow = false;
-  porchLanternPivot.add(porchLanternLight);
+  // Klosz latarni i okna chaty świecą ciepłym emissive; bez osobnego PointLight (ognisko oświetla plac i ganek)
+  const porchLanternLight = { intensity: 22 };
 
   cabinGroup.add(porchLanternPivot);
 

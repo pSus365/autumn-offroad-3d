@@ -616,6 +616,33 @@ export function createEffects({
     winchOsc.start();
   }
 
+  // Płynna interpolacja AudioParam bezpośrednio po .value (zero kolejkowania tysięcy zdarzeń setTargetAtTime/min!)
+  function smoothAudioParam(param, target, delta, tau) {
+    if (!param) return;
+    const dt = Math.min(Math.max(delta || 0.016, 0.001), 0.1);
+    const alpha = 1 - Math.exp(-dt / Math.max(0.001, tau));
+    param.value += (target - param.value) * alpha;
+  }
+
+  // Rozłącza źródło i powiązane filtry/gainy natychmiast po zakończeniu dźwięku (zero wycieku węzłów Web Audio)
+  function autoCleanupNodes(sourceNode, ...extraNodes) {
+    sourceNode.onended = () => {
+      try {
+        sourceNode.disconnect();
+      } catch {
+        // już rozłączony
+      }
+      for (let i = 0; i < extraNodes.length; i++) {
+        try {
+          extraNodes[i].disconnect();
+        } catch {
+          // już rozłączony
+        }
+      }
+      sourceNode.onended = null;
+    };
+  }
+
   // --- Syntezator Cozy Lo-Fi (Rhodes EP, bas, miękka perkusja, melodia) ---
   function playRhodesChord(notes, time, duration) {
     if (!audioCtx || !lofiFilter) return;
@@ -626,6 +653,7 @@ export function createEffects({
     chordGain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
     chordGain.connect(lofiFilter);
 
+    let remaining = notes.length;
     for (let i = 0; i < notes.length; i++) {
       const freq = midiToFreq(notes[i]);
       const osc = audioCtx.createOscillator();
@@ -634,6 +662,18 @@ export function createEffects({
       osc.frequency.setValueAtTime(freq, time);
       osc.detune.setValueAtTime((Math.random() - 0.5) * 9, time);
       osc.connect(chordGain);
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+        } catch {}
+        osc.onended = null;
+        remaining--;
+        if (remaining <= 0) {
+          try {
+            chordGain.disconnect();
+          } catch {}
+        }
+      };
       osc.start(time + i * 0.018); // miękki arpeggio-strum
       osc.stop(time + duration + 0.08);
     }
@@ -652,6 +692,7 @@ export function createEffects({
 
     osc.connect(g);
     g.connect(lofiFilter);
+    autoCleanupNodes(osc, g);
     osc.start(time);
     osc.stop(time + duration + 0.05);
   }
@@ -670,6 +711,7 @@ export function createEffects({
 
     osc.connect(g);
     g.connect(lofiFilter);
+    autoCleanupNodes(osc, g);
     osc.start(time);
     osc.stop(time + duration + 0.05);
   }
@@ -687,6 +729,7 @@ export function createEffects({
 
     osc.connect(g);
     g.connect(lofiFilter);
+    autoCleanupNodes(osc, g);
     osc.start(time);
     osc.stop(time + 0.24);
   }
@@ -707,6 +750,7 @@ export function createEffects({
     src.connect(filter);
     filter.connect(g);
     g.connect(lofiFilter);
+    autoCleanupNodes(src, filter, g);
     src.start(time);
     src.stop(time + 0.15);
   }
@@ -726,6 +770,7 @@ export function createEffects({
     src.connect(filter);
     filter.connect(g);
     g.connect(lofiFilter);
+    autoCleanupNodes(src, filter, g);
     src.start(time);
     src.stop(time + 0.055);
   }
@@ -737,7 +782,7 @@ export function createEffects({
     const eighthDuration = 60 / track.bpm / 2;
     stepTimer -= delta;
     if (stepTimer > 0) return;
-    stepTimer += eighthDuration;
+    stepTimer = Math.max(stepTimer + eighthDuration, 0);
 
     const now = audioCtx.currentTime + 0.02;
     const barStep = stepIndex % 8; // 8 ósemek w takcie
@@ -800,6 +845,7 @@ export function createEffects({
 
       osc.connect(g);
       g.connect(ambientGain);
+      autoCleanupNodes(osc, g);
       osc.start(now + h.offset);
       osc.stop(now + h.offset + h.dur + 0.05);
     }
@@ -825,6 +871,7 @@ export function createEffects({
 
       osc.connect(g);
       g.connect(ambientGain);
+      autoCleanupNodes(osc, g);
       osc.start(now + c.offset);
       osc.stop(now + c.offset + c.dur + 0.04);
     }
@@ -849,6 +896,7 @@ export function createEffects({
 
       osc.connect(g);
       g.connect(ambientGain);
+      autoCleanupNodes(osc, g);
       osc.start(t);
       osc.stop(t + 0.045);
     }
@@ -878,6 +926,7 @@ export function createEffects({
       osc.connect(filter);
       filter.connect(g);
       g.connect(ambientGain);
+      autoCleanupNodes(osc, filter, g);
       osc.start(t);
       osc.stop(t + 0.19);
     }
@@ -893,11 +942,10 @@ export function createEffects({
     const inLowMeadow = altitude < 16;
 
     // Wiatr wzmacnia się łagodnie na wysokich graniach górskich
-    const now = audioCtx.currentTime;
     const windLevel = 0.055 + THREE.MathUtils.clamp((altitude - 6) / 38, 0, 1) * 0.14;
     const windFreq = 280 + THREE.MathUtils.clamp(altitude / 40, 0, 1) * 340;
-    windGain.gain.setTargetAtTime(windLevel, now, 0.4);
-    windFilter.frequency.setTargetAtTime(windFreq, now, 0.4);
+    smoothAudioParam(windGain.gain, windLevel, delta, 0.4);
+    smoothAudioParam(windFilter.frequency, windFreq, delta, 0.4);
 
     // Sowa — raz na jakiś czas w głębi wieczornego lasu
     if (inForest) {
@@ -956,6 +1004,7 @@ export function createEffects({
 
     osc.connect(thumpGain);
     thumpGain.connect(foleyGain);
+    autoCleanupNodes(osc, thumpGain);
     osc.start(now);
     osc.stop(now + 0.22);
 
@@ -976,6 +1025,7 @@ export function createEffects({
     src.connect(filter);
     filter.connect(hissGain);
     hissGain.connect(foleyGain);
+    autoCleanupNodes(src, filter, hissGain);
     src.start(now);
     src.stop(now + 0.21);
   }
@@ -1016,6 +1066,7 @@ export function createEffects({
     carrier.connect(bp);
     bp.connect(g);
     g.connect(foleyGain);
+    autoCleanupNodes(carrier, mod, modGain, bp, g);
 
     mod.start(now);
     carrier.start(now);
@@ -1042,6 +1093,7 @@ export function createEffects({
 
     osc.connect(g);
     g.connect(foleyGain);
+    autoCleanupNodes(osc, g);
     osc.start(now);
     osc.stop(now + 0.13);
 
@@ -1059,6 +1111,7 @@ export function createEffects({
     src.connect(lp);
     lp.connect(ng);
     ng.connect(foleyGain);
+    autoCleanupNodes(src, lp, ng);
     src.start(now);
     src.stop(now + 0.09);
   }
@@ -1084,6 +1137,7 @@ export function createEffects({
 
       osc.connect(g);
       g.connect(foleyGain);
+      autoCleanupNodes(osc, g);
       osc.start(now);
       osc.stop(now + 0.14);
     }
@@ -1124,6 +1178,7 @@ export function createEffects({
     osc.connect(filter);
     filter.connect(g);
     g.connect(foleyGain);
+    autoCleanupNodes(osc, mod, modGain, filter, g);
 
     mod.start(now);
     osc.start(now);
@@ -1152,6 +1207,7 @@ export function createEffects({
     src.connect(bp);
     bp.connect(g);
     g.connect(foleyGain);
+    autoCleanupNodes(src, bp, g);
     src.start(now);
     src.stop(now + 0.12);
 
@@ -1182,6 +1238,7 @@ export function createEffects({
     src.connect(bp);
     bp.connect(g);
     g.connect(foleyGain);
+    autoCleanupNodes(src, bp, g);
     src.start(now);
     src.stop(now + 0.21);
   }
@@ -1420,10 +1477,9 @@ export function createEffects({
   function updateEngineSound(delta) {
     if (!audioCtx || !engineFilter || !engineGain) return;
 
-    const now = audioCtx.currentTime;
     // Gdy auto płonie, silnik gaśnie
     if (vehicle.isWrecked && vehicle.isWrecked()) {
-      engineGain.gain.setTargetAtTime(0.0001, now, 0.25);
+      smoothAudioParam(engineGain.gain, 0.0001, delta, 0.25);
       return;
     }
 
@@ -1507,10 +1563,10 @@ export function createEffects({
       cabinEngineScale;
 
     if (engineSource && engineSampleLoaded) {
-      engineSource.playbackRate.setTargetAtTime(playbackRate, now, 0.06);
+      smoothAudioParam(engineSource.playbackRate, playbackRate, delta, 0.06);
     }
-    engineFilter.frequency.setTargetAtTime(filterCutoff, now, 0.07);
-    engineGain.gain.setTargetAtTime(gainLevel, now, 0.07);
+    smoothAudioParam(engineFilter.frequency, filterCutoff, delta, 0.07);
+    smoothAudioParam(engineGain.gain, gainLevel, delta, 0.07);
   }
 
   // --- Sterowanie wyciszeniem (M), głośnością kanałów oraz wyborem utworu w radiu Lo-Fi ---
@@ -1681,6 +1737,7 @@ export function createEffects({
     thudG.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
     thud.connect(thudG);
     thudG.connect(foleyGain);
+    autoCleanupNodes(thud, thudG);
     thud.start(now);
     thud.stop(now + 0.45);
 
@@ -1701,6 +1758,7 @@ export function createEffects({
     whoosh.connect(bp);
     bp.connect(wg);
     wg.connect(foleyGain);
+    autoCleanupNodes(whoosh, bp, wg);
     whoosh.start(now);
     whoosh.stop(now + 1.0);
   }
@@ -1722,6 +1780,7 @@ export function createEffects({
     src.connect(hp);
     hp.connect(g);
     g.connect(foleyGain);
+    autoCleanupNodes(src, hp, g);
     src.start(now);
     src.stop(now + 0.055);
   }
@@ -1729,8 +1788,7 @@ export function createEffects({
   function updateFireAudio(delta) {
     if (!audioCtx || !fireLoopGain) return;
     const burning = Boolean(vehicle.isWrecked && vehicle.isWrecked());
-    const now = audioCtx.currentTime;
-    fireLoopGain.gain.setTargetAtTime(burning ? 0.24 : 0, now, 0.25);
+    smoothAudioParam(fireLoopGain.gain, burning ? 0.24 : 0, delta, 0.25);
 
     if (burning) {
       fireCrackleTimer -= delta;
@@ -1741,17 +1799,18 @@ export function createEffects({
     }
   }
 
-  function updateWaterAudio(waterState) {
+  function updateWaterAudio(waterState, delta) {
     if (!audioCtx || !streamGain || !splashGain || !waterState) return;
     const now = audioCtx.currentTime;
 
     // 1. Szum płynącego potoku w odległości do ~85 m od przeprawy wodnej
     const proximity = Math.max(0, 1 - waterState.distanceToFord / 85);
     const streamVol = proximity * proximity * 0.24;
-    streamGain.gain.setTargetAtTime(streamVol, now, 0.25);
-    streamFilter.frequency.setTargetAtTime(
+    smoothAudioParam(streamGain.gain, streamVol, delta, 0.25);
+    smoothAudioParam(
+      streamFilter.frequency,
       620 + Math.sin(now * 0.9) * 120 + proximity * 240,
-      now,
+      delta,
       0.25
     );
 
@@ -1760,12 +1819,8 @@ export function createEffects({
     const speedNorm = Math.min(1, waterState.carSpeedInWater / 9.0);
     const depthNorm = Math.min(1, waterState.carDepth / 1.0);
     const splashVol = inWater ? (0.04 + speedNorm * 0.34) * (0.4 + depthNorm * 0.6) : 0;
-    splashGain.gain.setTargetAtTime(splashVol, now, 0.12);
-    splashFilter.frequency.setTargetAtTime(
-      750 + speedNorm * 950,
-      now,
-      0.12
-    );
+    smoothAudioParam(splashGain.gain, splashVol, delta, 0.12);
+    smoothAudioParam(splashFilter.frequency, 750 + speedNorm * 950, delta, 0.12);
   }
 
   function playWinchAttach(isGroundAnchor) {
@@ -1782,6 +1837,7 @@ export function createEffects({
     cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
     clank.connect(cg);
     cg.connect(foleyGain);
+    autoCleanupNodes(clank, cg);
     clank.start(now);
     clank.stop(now + 0.12);
 
@@ -1796,6 +1852,7 @@ export function createEffects({
       tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
       thump.connect(tg);
       tg.connect(foleyGain);
+      autoCleanupNodes(thump, tg);
       thump.start(now);
       thump.stop(now + 0.17);
     }
@@ -1813,24 +1870,26 @@ export function createEffects({
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
     click.connect(g);
     g.connect(foleyGain);
+    autoCleanupNodes(click, g);
     click.start(now);
     click.stop(now + 0.08);
   }
 
-  function updateWinchAudio(isReeling) {
+  function updateWinchAudio(isReeling, delta) {
     if (!audioCtx || !winchMotorGain || !winchOsc) return;
     const now = audioCtx.currentTime;
-    winchMotorGain.gain.setTargetAtTime(isReeling ? 0.13 : 0, now, 0.06);
+    smoothAudioParam(winchMotorGain.gain, isReeling ? 0.13 : 0, delta, 0.06);
     if (isReeling) {
-      winchOsc.frequency.setTargetAtTime(
+      smoothAudioParam(
+        winchOsc.frequency,
         132 + Math.sin(now * 28) * 6,
-        now,
+        delta,
         0.04
       );
     }
   }
 
-  function updateSnowAudio(snowState) {
+  function updateSnowAudio(snowState, delta) {
     if (!audioCtx || !snowCrunchGain || !snowCrunchFilter || !snowState) return;
     const now = audioCtx.currentTime;
     const inSnow = snowState.snowDepth > 0.1;
@@ -1842,10 +1901,11 @@ export function createEffects({
     // Chrzęst ugniatanego śniegu pod kołami + lekkie falowanie od rzeźby bieżnika
     const mod = 0.85 + Math.sin(now * (8 + speedFactor * 18)) * 0.15;
     const vol = inSnow ? activity * 0.19 * mod : 0;
-    snowCrunchGain.gain.setTargetAtTime(vol, now, 0.08);
-    snowCrunchFilter.frequency.setTargetAtTime(
+    smoothAudioParam(snowCrunchGain.gain, vol, delta, 0.08);
+    smoothAudioParam(
+      snowCrunchFilter.frequency,
       1450 + speedFactor * 900 + snowState.bogLevel * 450,
-      now,
+      delta,
       0.1
     );
 
@@ -1853,12 +1913,8 @@ export function createEffects({
     if (iceSkidGain && iceSkidFilter) {
       const slip = snowState.iceSlipIntensity || 0;
       const skidVol = slip > 0.08 ? Math.min(0.24, slip * 0.22) : 0;
-      iceSkidGain.gain.setTargetAtTime(skidVol, now, 0.07);
-      iceSkidFilter.frequency.setTargetAtTime(
-        1300 + slip * 1100,
-        now,
-        0.08
-      );
+      smoothAudioParam(iceSkidGain.gain, skidVol, delta, 0.07);
+      smoothAudioParam(iceSkidFilter.frequency, 1300 + slip * 1100, delta, 0.08);
     }
   }
 
@@ -1869,9 +1925,9 @@ export function createEffects({
     if (isAudioStarted && audioCtx && audioCtx.state === 'running' && !isMuted) {
       updateEngineSound(delta);
       updateFireAudio(delta);
-      updateWaterAudio(waterState);
-      updateSnowAudio(snowState);
-      updateWinchAudio(isWinchReeling);
+      updateWaterAudio(waterState, delta);
+      updateSnowAudio(snowState, delta);
+      updateWinchAudio(isWinchReeling, delta);
       updateLofiSequencer(delta);
       updateNatureAmbient(delta, vehicle.chassisMesh.position);
     }
@@ -1892,6 +1948,7 @@ export function createEffects({
     cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
     clunk.connect(cg);
     cg.connect(foleyGain);
+    autoCleanupNodes(clunk, cg);
     clunk.start(now);
     clunk.stop(now + 0.11);
 
@@ -1912,6 +1969,7 @@ export function createEffects({
       pump.connect(lp);
       lp.connect(pg);
       pg.connect(foleyGain);
+      autoCleanupNodes(pump, lp, pg);
       pump.start(now + 0.05);
       pump.stop(now + 0.92);
     } else {
@@ -1924,6 +1982,7 @@ export function createEffects({
         releaseGain.gain.setValueAtTime(0.62, now + 0.02);
         src.connect(releaseGain);
         releaseGain.connect(foleyGain);
+        autoCleanupNodes(src, releaseGain);
         // Pomijamy 0.15 s początkowej ciszy z próbki, żeby zawór syknął od razu po kliknięciu
         const startOffset = airReleaseBuffer.duration > 0.3 ? 0.15 : 0;
         src.start(now + 0.02, startOffset);
@@ -1948,6 +2007,7 @@ export function createEffects({
         hp.connect(bp);
         bp.connect(hg);
         hg.connect(foleyGain);
+        autoCleanupNodes(src, hp, bp, hg);
         src.start(now + 0.03);
         src.stop(now + 1.05);
       }
@@ -1972,6 +2032,7 @@ export function createEffects({
 
       osc.connect(g);
       g.connect(masterGain);
+      autoCleanupNodes(osc, g);
       osc.start(t);
       osc.stop(t + 1.7);
     }

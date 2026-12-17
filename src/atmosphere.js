@@ -248,15 +248,15 @@ export function createAtmosphere(scene) {
   const hemiLight = new THREE.HemisphereLight(0x283c6b, 0x6b3e22, 0.65);
   scene.add(hemiLight);
 
-  // 3. Nisko zawieszone, ciepłe światło zachodzącego słońca z miękkimi cieniami
+  // 3. Nisko zawieszone, ciepłe światło zachodzącego słońca z texel-snappingiem cieni (zero migotania krawędzi!)
   const sunOffset = SUN_DIRECTION.clone().multiplyScalar(SUN_DISTANCE);
   const sunLight = new THREE.DirectionalLight(0xff9b4a, 1.55);
   sunLight.position.copy(sunOffset);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.mapSize.set(1536, 1536);
   sunLight.shadow.camera.near = 15;
-  sunLight.shadow.camera.far = 320;
-  const shadowExtent = 62;
+  sunLight.shadow.camera.far = 290;
+  const shadowExtent = 54;
   sunLight.shadow.camera.left = -shadowExtent;
   sunLight.shadow.camera.right = shadowExtent;
   sunLight.shadow.camera.top = shadowExtent;
@@ -266,6 +266,13 @@ export function createAtmosphere(scene) {
   sunLight.shadow.radius = 2.5;
   scene.add(sunLight);
   scene.add(sunLight.target);
+
+  // Baza ortonormalna w przestrzeni światła do przyciągania pozycji kamery cieni do siatki tekseli
+  const lightRight = new THREE.Vector3(0, 1, 0)
+    .cross(SUN_DIRECTION)
+    .normalize();
+  const lightUp = SUN_DIRECTION.clone().cross(lightRight).normalize();
+  const snappedTarget = new THREE.Vector3();
 
   // 4. Opadające jesienne liście wokół pozycji gracza
   const leaves = createFallingLeaves(scene, 420);
@@ -280,13 +287,21 @@ export function createAtmosphere(scene) {
       skyMesh.position.copy(cameraPos);
     }
 
-    // Obszar cieni słońca podąża za autem dla ostrych, długich cieni na całej mapie
-    sunLight.position.set(
-      playerPos.x + sunOffset.x,
-      playerPos.y + sunOffset.y,
-      playerPos.z + sunOffset.z
-    );
-    sunLight.target.position.copy(playerPos);
+    // Przyciągaj cel kamery cieni do pełnych tekseli shadow mapy — eliminuje „pływanie” i drganie cieni!
+    const mapWidth = Math.max(256, sunLight.shadow.mapSize.width);
+    const texelSize = (shadowExtent * 2) / mapWidth;
+    const rx = Math.round(playerPos.dot(lightRight) / texelSize) * texelSize;
+    const ry = Math.round(playerPos.dot(lightUp) / texelSize) * texelSize;
+    const rz = playerPos.dot(SUN_DIRECTION);
+
+    snappedTarget
+      .copy(lightRight)
+      .multiplyScalar(rx)
+      .addScaledVector(lightUp, ry)
+      .addScaledVector(SUN_DIRECTION, rz);
+
+    sunLight.target.position.copy(snappedTarget);
+    sunLight.position.copy(snappedTarget).add(sunOffset);
     sunLight.target.updateMatrixWorld();
 
     // Animacja opadających jesiennych liści wokół gracza

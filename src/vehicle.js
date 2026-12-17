@@ -1924,20 +1924,25 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
   // Mocny, szeroki ciepły snop przedni/boczny (jeden szeroki SpotLight zamiast 3 — 3x szybszy shader!)
   const lightbarSpots = [];
 
-  const centerSpot = new THREE.SpotLight(
-    0xffdc96,
-    0,
-    105,
-    Math.PI / 2.55,
-    0.78,
-    1.22
+  // Wspólny, adaptacyjny przedni SpotLight dla reflektorów [L] i paska LED [K]
+  // (redukuje liczbę SpotLightów w shaderze PBR z 4 do 2 przy zachowaniu pełnej jasności i zasięgu!)
+  const frontBeamSpot = new THREE.SpotLight(
+    0xffe0a3,
+    148,
+    66,
+    Math.PI / 4.2,
+    0.62,
+    1.32
   );
-  centerSpot.position.set(0, barY, barZ - 0.12);
-  centerSpot.target.position.set(0, -1.2, -26);
-  centerSpot.castShadow = false;
-  lightbarGroup.add(centerSpot);
-  lightbarGroup.add(centerSpot.target);
-  lightbarSpots.push({ light: centerSpot, maxIntensity: 245 });
+  frontBeamSpot.position.set(0, 0.38, -2.02);
+  frontBeamSpot.target.position.set(0, -1.1, -18);
+  frontBeamSpot.castShadow = false;
+  group.add(frontBeamSpot);
+  group.add(frontBeamSpot.target);
+  frontBeamSpot.userData.beamPosNormal = new THREE.Vector3(0, 0.38, -2.02);
+  frontBeamSpot.userData.beamTargetNormal = new THREE.Vector3(0, -1.1, -18);
+  frontBeamSpot.userData.beamPosLed = new THREE.Vector3(0, barY, barZ - 0.12);
+  frontBeamSpot.userData.beamTargetLed = new THREE.Vector3(0, -1.2, -26);
 
   // Mała tylna lampka robocza LED na tyle bagażnika — delikatnie doświetla towar na przyczepce
   const rearBarZ = rackCenterZ + rackLength / 2 + 0.02;
@@ -2027,7 +2032,7 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
   const blinkerRoundGeo = new THREE.CylinderGeometry(0.046, 0.046, 0.065, 10);
   blinkerRoundGeo.rotateX(Math.PI / 2);
 
-  const headlights = [];
+  const headlights = [frontBeamSpot];
   for (const hx of [-0.66, 0.66]) {
     const sideSign = Math.sign(hx);
 
@@ -2060,22 +2065,6 @@ function buildChassisMesh({ bodyColor = 0x2b4b32 } = {}) {
       guardGroup.add(hBar);
     }
     group.add(guardGroup);
-
-    // Działający reflektor przedni (NIEZMIENIONA pozycja i kierunek SpotLight!)
-    const spot = new THREE.SpotLight(
-      0xffe0a3,
-      78,
-      62,
-      Math.PI / 5.2,
-      0.62,
-      1.35
-    );
-    spot.position.set(hx, 0.36, -2.02);
-    spot.target.position.set(hx * 0.85, -1.1, -18);
-    spot.castShadow = false;
-    group.add(spot);
-    group.add(spot.target);
-    headlights.push(spot);
 
     // Pomarańczowy kierunkowskaz + mała lampka pozycyjna obok głównego reflektora
     const blinker = new THREE.Mesh(blinkerRoundGeo, blinkerMat);
@@ -2828,11 +2817,35 @@ export function createVehicle({
   };
   chassisBody.addEventListener('collide', onChassisCrashCheck);
 
+  function updateFrontBeamSpot() {
+    const beam = headlights[0];
+    if (!beam) return;
+    if (lightbarOn) {
+      beam.intensity = headlightsOn ? 285 : 245;
+      beam.distance = 108;
+      beam.angle = Math.PI / 2.45;
+      beam.penumbra = 0.76;
+      beam.decay = 1.22;
+      beam.color.setHex(0xffdc96);
+      beam.position.copy(beam.userData.beamPosLed);
+      beam.target.position.copy(beam.userData.beamTargetLed);
+    } else if (headlightsOn) {
+      beam.intensity = 148;
+      beam.distance = 66;
+      beam.angle = Math.PI / 4.2;
+      beam.penumbra = 0.62;
+      beam.decay = 1.32;
+      beam.color.setHex(0xffe0a3);
+      beam.position.copy(beam.userData.beamPosNormal);
+      beam.target.position.copy(beam.userData.beamTargetNormal);
+    } else {
+      beam.intensity = 0;
+    }
+  }
+
   function setHeadlights(enabled) {
     headlightsOn = Boolean(enabled);
-    for (let i = 0; i < headlights.length; i++) {
-      headlights[i].intensity = headlightsOn ? HEADLIGHT_INTENSITY : 0;
-    }
+    updateFrontBeamSpot();
     headlightMat.emissiveIntensity = headlightsOn ? 1.9 : 0.08;
     if (cockpit) {
       // Bardzo subtelne, przytulne światło wnętrza (nie prześwietla podsufitki) + bursztynowe zegary
@@ -2850,6 +2863,7 @@ export function createVehicle({
 
   function setLightbar(enabled) {
     lightbarOn = Boolean(enabled);
+    updateFrontBeamSpot();
     for (let i = 0; i < lightbarSpots.length; i++) {
       lightbarSpots[i].light.intensity = lightbarOn
         ? lightbarSpots[i].maxIntensity

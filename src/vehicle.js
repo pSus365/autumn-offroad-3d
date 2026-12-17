@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { getIceFactorAt } from './snow.js';
+import { getIceFactorAt, getSnowDepthAt } from './snow.js';
 import { mergeStaticMeshesInGroup } from './mergeUtils.js';
 
 const CHASSIS_MASS = 1100;
@@ -26,6 +26,8 @@ const NORMAL_FRICTION_SLIP = 3.0;
 const LIFT_FRICTION_SLIP = 5.0;
 const ICE_FRICTION_SLIP_4H = 0.17; // prawdziwa gołoledź w trybie 4H (wyraźny poślizg, drift, długa droga hamowania)
 const ICE_FRICTION_SLIP_4L = 0.58; // nadal ślisko w trybie 4x4 LOW, ale ~3.4x lepsza trakcja niż 4H do ostrożnego pełzania pod górę
+const SNOW_FRICTION_SLIP_4H = 0.58; // wyraźna zimowa śliskość na śniegu (poślizgi na zakrętach, wciąż lepiej niż gołoledź)
+const SNOW_FRICTION_SLIP_4L = 1.45; // pewniejsza trakcja na śniegu z zapiętym reduktorem 4x4 LOW
 const CRAWLER_ENGINE_FORCE = 3500; // potężny moment obrotowy z reduktora na strome góry
 const CRAWLER_REVERSE_FORCE = 2600;
 const CRAWLER_MAX_FORWARD_SPEED = 4.2; // ~15 km/h — wyłącznie do bardzo wolnej jazdy
@@ -2967,6 +2969,7 @@ export function createVehicle({
 
   const tmpWheelWorldCannon = new CANNON.Vec3();
   let currentAvgIce = 0;
+  let currentAvgSnow = 0;
 
   function updateWheelGrip() {
     const eased = liftProgress * liftProgress * (3 - 2 * liftProgress);
@@ -2980,24 +2983,38 @@ export function createVehicle({
       ICE_FRICTION_SLIP_4L,
       eased
     );
+    const snowGrip = THREE.MathUtils.lerp(
+      SNOW_FRICTION_SLIP_4H,
+      SNOW_FRICTION_SLIP_4L,
+      eased
+    );
 
     let iceSum = 0;
+    let snowSum = 0;
     for (let i = 0; i < vehicle.wheelInfos.length; i++) {
       const w = vehicle.wheelInfos[i];
       chassisBody.pointToWorldFrame(
         w.chassisConnectionPointLocal,
         tmpWheelWorldCannon
       );
-      const wheelIce = getIceFactorAt(
-        tmpWheelWorldCannon.x,
-        tmpWheelWorldCannon.z
-      );
+      const wx = tmpWheelWorldCannon.x;
+      const wz = tmpWheelWorldCannon.z;
+      const wheelIce = getIceFactorAt(wx, wz);
+      const wheelSnowDepth = getSnowDepthAt(wx, wz, getTerrainHeight);
+      const wheelSnow = THREE.MathUtils.clamp((wheelSnowDepth - 0.04) / 0.28, 0, 1);
+
       iceSum += wheelIce;
-      // Mocna, nieliniowa utrata przyczepności na gołoledzi (μ spada w okolice 0.25–0.35 w 4H)
-      const slipT = wheelIce > 0 ? Math.pow(wheelIce, 0.52) : 0;
-      w.frictionSlip = THREE.MathUtils.lerp(baseGrip, iceGrip, slipT);
+      snowSum += wheelSnow;
+
+      // Wyraźna zimowa śliskość śniegu (bez alertu na HUD) + gołoledź
+      const slipIceT = wheelIce > 0 ? Math.pow(wheelIce, 0.52) : 0;
+      const slipSnowT = wheelSnow > 0 ? Math.pow(wheelSnow, 0.58) : 0;
+      const gripFromIce = THREE.MathUtils.lerp(baseGrip, iceGrip, slipIceT);
+      const gripFromSnow = THREE.MathUtils.lerp(baseGrip, snowGrip, slipSnowT);
+      w.frictionSlip = Math.min(gripFromIce, gripFromSnow);
     }
     currentAvgIce = iceSum / vehicle.wheelInfos.length;
+    currentAvgSnow = snowSum / vehicle.wheelInfos.length;
     return currentAvgIce;
   }
 
@@ -3303,22 +3320,26 @@ export function createVehicle({
       vehicle.applyEngineForce(engineForce * iceDriveScale, i);
     }
 
-    // Na oblodzonej drodze hamulce łapią znacznie słabiej — auto ślizga się dalej i łatwiej ucieka tyłem przy ręcznym/skręcie
-    const brakeIceFactor = 1 - avgIce * 0.78;
-    vehicle.setBrake(frontBrake * brakeIceFactor, 0);
-    vehicle.setBrake(frontBrake * brakeIceFactor, 1);
-    vehicle.setBrake(rearBrake * brakeIceFactor, 2);
-    vehicle.setBrake(rearBrake * brakeIceFactor, 3);
+    // Na oblodzonej drodze lub śniegu hamulce łapią słabiej (na śniegu wyraźnie wydłużona droga hamowania)
+    const brakeSurfaceFactor = Math.min(
+      1 - avgIce * 0.78,
+      1 - currentAvgSnow * 0.52
+    );
+    vehicle.setBrake(frontBrake * brakeSurfaceFactor, 0);
+    vehicle.setBrake(frontBrake * brakeSurfaceFactor, 1);
+    vehicle.setBrake(rearBrake * brakeSurfaceFactor, 2);
+    vehicle.setBrake(rearBrake * brakeSurfaceFactor, 3);
 
-    // Dodatkowy, wyczuwalny poślizg / zarzucanie na lodzie przy ostrzejszym skręcie lub hamowaniu w 4H
-    if (avgIce > 0.25 && vehicle.numWheelsOnGround >= 2 && absSpeed > 1.8) {
+    // Dodatkowy, wyczuwalny poślizg / zarzucanie na lodzie oraz wyraźny zimowy uślizg na śniegu
+    const effectiveSlip = Math.max(avgIce, currentAvgSnow * 0.65);
+    if (effectiveSlip > 0.18 && vehicle.numWheelsOnGround >= 2 && absSpeed > 1.8) {
       const steerIntensity = Math.abs(currentSteer) / MAX_STEER_LOW_SPEED;
       const isBrakingHard =
         input.handbrake ||
         (input.backward && forwardSpeed > 1.2) ||
         (input.forward && forwardSpeed < -1.2);
       const driftStrength =
-        avgIce *
+        effectiveSlip *
         (crawlerMode ? 0.32 : 1.0) *
         (steerIntensity * (isBrakingHard ? 1.45 : 0.72) +
           (isBrakingHard ? 0.25 : 0));

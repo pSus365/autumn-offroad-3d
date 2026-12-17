@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { getIceFactorAt } from './snow.js';
+import { getIceFactorAt, getSnowDepthAt } from './snow.js';
 import { mergeStaticMeshesInGroup } from './mergeUtils.js';
 
 const TRAILER_MASS = 240;
@@ -1150,25 +1150,33 @@ export function createTrailer({
    */
   function updateControls() {
     let iceSum = 0;
+    let snowSum = 0;
     for (let i = 0; i < trailerVehicle.wheelInfos.length; i++) {
       const w = trailerVehicle.wheelInfos[i];
       trailerBody.pointToWorldFrame(
         w.chassisConnectionPointLocal,
         tmpTrailerWheelWorld
       );
-      const wheelIce = getIceFactorAt(
-        tmpTrailerWheelWorld.x,
-        tmpTrailerWheelWorld.z
-      );
+      const wx = tmpTrailerWheelWorld.x;
+      const wz = tmpTrailerWheelWorld.z;
+      const wheelIce = getIceFactorAt(wx, wz);
+      const wheelSnowDepth = getSnowDepthAt(wx, wz, getTerrainHeight);
+      const wheelSnow = THREE.MathUtils.clamp((wheelSnowDepth - 0.04) / 0.28, 0, 1);
+
       iceSum += wheelIce;
-      // Na lodzie przyczepka ma bardzo niską przyczepność i wyraźnie potrafi zarzucić tyłem na zakrętach
-      const slipT = wheelIce > 0 ? Math.pow(wheelIce, 0.52) : 0;
-      w.frictionSlip = THREE.MathUtils.lerp(2.9, 0.15, slipT);
+      snowSum += wheelSnow;
+
+      // Na lodzie bardzo niska przyczepność, a na śniegu wyraźny zimowy uślizg przyczepki
+      const slipIceT = wheelIce > 0 ? Math.pow(wheelIce, 0.52) : 0;
+      const slipSnowT = wheelSnow > 0 ? Math.pow(wheelSnow, 0.58) : 0;
+      const gripFromIce = THREE.MathUtils.lerp(2.9, 0.15, slipIceT);
+      const gripFromSnow = THREE.MathUtils.lerp(2.9, 0.48, slipSnowT);
+      w.frictionSlip = Math.min(gripFromIce, gripFromSnow);
     }
     const avgIce = iceSum / trailerVehicle.wheelInfos.length;
-    const brakeForce = vehicle.input.handbrake
-      ? 24 * (1 - avgIce * 0.78)
-      : 0;
+    const avgSnow = snowSum / trailerVehicle.wheelInfos.length;
+    const brakeScale = Math.min(1 - avgIce * 0.78, 1 - avgSnow * 0.5);
+    const brakeForce = vehicle.input.handbrake ? 24 * brakeScale : 0;
     trailerVehicle.setBrake(brakeForce, 0);
     trailerVehicle.setBrake(brakeForce, 1);
 

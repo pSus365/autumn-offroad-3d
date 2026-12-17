@@ -364,7 +364,7 @@ export function createEffects({
   let lofiFilter = null;
   let vinylGain = null;
   let currentTrackIndex = 0; // 0..3 lub -1 (wyłączone)
-  let radioVolume = 0.55;
+  let radioVolume = 0.28;
   let stepIndex = 0;
   let stepTimer = 0;
 
@@ -442,9 +442,34 @@ export function createEffects({
     audioCtx = new AudioContextClass();
     isAudioStarted = true;
 
+    // Kolejność: źródła -> preMasterBus -> DC-blocker (28 Hz) -> limiter -> masterGain -> destination
+    // masterGain jest na samym końcu ZA limiterem (bez 6 ms bufora lookahead po masterGain!),
+    // więc wyciszenie masterGain natychmiast zeruje wyjście CoreAudio przy przeładowaniu strony!
+    const preMasterBus = audioCtx.createGain();
+    preMasterBus.gain.value = 1.0;
+
+    const dcBlocker = audioCtx.createBiquadFilter();
+    dcBlocker.type = 'highpass';
+    dcBlocker.frequency.value = 28;
+    dcBlocker.Q.value = 0.7;
+
+    const masterLimiter = audioCtx.createDynamicsCompressor();
+    masterLimiter.threshold.value = -6;
+    masterLimiter.knee.value = 12;
+    masterLimiter.ratio.value = 8;
+    masterLimiter.attack.value = 0.003;
+    masterLimiter.release.value = 0.12;
+
     masterGain = audioCtx.createGain();
     masterGain.gain.value = isMuted ? 0 : masterVolume;
+
+    preMasterBus.connect(dcBlocker);
+    dcBlocker.connect(masterLimiter);
+    masterLimiter.connect(masterGain);
     masterGain.connect(audioCtx.destination);
+
+    // Wewnętrzne szyny łączą się do preMasterBus (przed limiterem), a sterowanie głośnością idzie przez masterGain
+    const busOut = preMasterBus;
 
     noiseBuffer = createNoiseBuffer(audioCtx, 3.0);
 
@@ -457,7 +482,7 @@ export function createEffects({
     engineGain = audioCtx.createGain();
     engineGain.gain.value = 0.62 * engineVolume;
     engineFilter.connect(engineGain);
-    engineGain.connect(masterGain);
+    engineGain.connect(busOut);
 
     loadEngineSample();
     loadAirReleaseSample();
@@ -474,7 +499,7 @@ export function createEffects({
         ? radioVolume * (inCockpitAudio ? 0.52 : 0.42)
         : 0;
     lofiFilter.connect(lofiGain);
-    lofiGain.connect(masterGain);
+    lofiGain.connect(busOut);
 
     const vinylSrc = audioCtx.createBufferSource();
     vinylSrc.buffer = createVinylBuffer(audioCtx, 4.0);
@@ -499,7 +524,7 @@ export function createEffects({
     ambientCabinFilter.frequency.value = inCockpitAudio ? 880 : 18000;
     ambientCabinFilter.Q.value = 0.65;
     ambientGain.connect(ambientCabinFilter);
-    ambientCabinFilter.connect(masterGain);
+    ambientCabinFilter.connect(busOut);
 
     // --- 4. Szyna dźwięków podwozia, zawieszenia, opon, drewna i skał (foley) z wygłuszeniem kabiny ---
     foleyGain = audioCtx.createGain();
@@ -509,7 +534,7 @@ export function createEffects({
     foleyCabinFilter.frequency.value = inCockpitAudio ? 1350 : 18000;
     foleyCabinFilter.Q.value = 0.7;
     foleyGain.connect(foleyCabinFilter);
-    foleyCabinFilter.connect(masterGain);
+    foleyCabinFilter.connect(busOut);
 
     // --- 5. Ciągły ciepły pomruk płomieni (aktywowany, gdy auto stoi w ogniu) ---
     const fireNoise = audioCtx.createBufferSource();
@@ -523,7 +548,7 @@ export function createEffects({
     fireLoopGain.gain.value = 0;
     fireNoise.connect(fireLowpass);
     fireLowpass.connect(fireLoopGain);
-    fireLoopGain.connect(masterGain);
+    fireLoopGain.connect(busOut);
     fireNoise.start();
 
     const windSrc = audioCtx.createBufferSource();
@@ -2038,15 +2063,63 @@ export function createEffects({
     }
   }
 
-  function suspendAudio() {
-    if (audioCtx && audioCtx.state === 'running') {
-      audioCtx.suspend().catch(() => {});
+  let suspendTimerId = 0;
+
+  function rampMasterTo(targetValue, durationSec) {
+    if (!audioCtx || !masterGain) return;
+    const now = audioCtx.currentTime;
+    try {
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setValueAtTime(masterGain.gain.value, now);
+      masterGain.gain.linearRampToValueAtTime(targetValue, now + durationSec);
+    } catch {
+      masterGain.gain.value = targetValue;
     }
   }
 
+    function fadeOutForUnload() {
+    if (suspendTimerId) {
+      clearTimeout(suspendTimerId);
+      suspendTimerId = 0;
+    }
+    if (!audioCtx || !masterGain) return;
+    const now = audioCtx.currentTime;
+    try {
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setTargetAtTime(0, now, 0.002);
+    } catch {
+      masterGain.gain.value = 0;
+    }
+  }
+
+  function suspendAudio() {
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    if (suspendTimerId) {
+      clearTimeout(suspendTimerId);
+      suspendTimerId = 0;
+    }
+    rampMasterTo(0, 0.018);
+    suspendTimerId = setTimeout(() => {
+      suspendTimerId = 0;
+      if (audioCtx && audioCtx.state === 'running') {
+        audioCtx.suspend().catch(() => {});
+      }
+    }, 28);
+  }
+
   function resumeAudio() {
-    if (audioCtx && audioCtx.state === 'suspended') {
-      audioCtx.resume().catch(() => {});
+    if (suspendTimerId) {
+      clearTimeout(suspendTimerId);
+      suspendTimerId = 0;
+    }
+    if (!audioCtx) return;
+    const restoreGain = () => {
+      rampMasterTo(isMuted ? 0 : masterVolume, 0.035);
+    };
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().then(restoreGain).catch(() => {});
+    } else {
+      restoreGain();
     }
   }
 
@@ -2056,6 +2129,7 @@ export function createEffects({
     foleyStats,
     update,
     initAudio,
+    fadeOutForUnload,
     suspendAudio,
     resumeAudio,
     playCheckpointChime,
@@ -2078,21 +2152,34 @@ export function createEffects({
     getTrackIndex: () => currentTrackIndex,
     setRadioVolume,
     getRadioVolume: () => radioVolume,
-    dispose() {
-      vehicle.chassisBody.removeEventListener('collide', onChassisCollide);
-      if (engineSource) {
-        try {
-          engineSource.stop();
-        } catch {
-          // już zatrzymany
-        }
+    dispose({ closeContext = true } = {}) {
+      if (suspendTimerId) {
+        clearTimeout(suspendTimerId);
+        suspendTimerId = 0;
       }
+      vehicle.chassisBody.removeEventListener('collide', onChassisCollide);
       if (typeof window !== 'undefined') {
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('pointerdown', onFirstGesture);
       }
       if (audioCtx) {
-        audioCtx.close().catch(() => {});
+        const ctxRef = audioCtx;
+        const gainRef = masterGain;
+        audioCtx = null;
+        if (gainRef) {
+          try {
+            gainRef.gain.cancelScheduledValues(ctxRef.currentTime);
+            gainRef.gain.value = 0;
+            gainRef.disconnect();
+          } catch {
+            // już rozłączony
+          }
+        }
+        if (closeContext) {
+          ctxRef.close().catch(() => {});
+        } else {
+          ctxRef.suspend().catch(() => {});
+        }
       }
     },
   };

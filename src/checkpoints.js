@@ -3,6 +3,7 @@ import { sampleRoadAtDistance } from './road.js';
 import { mergeStaticMeshesInGroup } from './mergeUtils.js';
 
 export const CHECKPOINT_CAPTURE_RADIUS = 15.0;
+export const FINAL_CHECKPOINT_CAPTURE_RADIUS = 6.5;
 export const CHECKPOINT_CLEARANCE_RADIUS = 6.0;
 
 // 10 malowniczych miejsc rozmieszczonych na pagórkach, w głębi lasu i na szczytach wzdłuż wyprawy
@@ -31,14 +32,14 @@ export function getCheckpointLocations() {
     let facingYaw;
 
     if (def.summitCorner) {
-      // Ostatnia kapliczka na dziedzińcu przed schroniskiem:
-      // przesunięta na prawą stronę patrząc od schroniska (-right), przodem lekko po skosie do środka placu
-      const sideOffset = -6.0;
-      const forwardOffset = 1.5;
+      // Ostatnia kapliczka po prawej stronie dziedzińca (patrząc w stronę schroniska, +right),
+      // obrócona frontem lekko po skosie do środka placu — zostawia całą lewą stronę wolną pod parking!
+      const sideOffset = 8.2;
+      const forwardOffset = 2.2;
       x = pt.x + pt.rightX * sideOffset + pt.dirX * forwardOffset;
       z = pt.z + pt.rightZ * sideOffset + pt.dirZ * forwardOffset;
-      const faceX = pt.rightX * 0.84 - pt.dirX * 0.54;
-      const faceZ = pt.rightZ * 0.84 - pt.dirZ * 0.54;
+      const faceX = -pt.rightX * 0.84 - pt.dirX * 0.54;
+      const faceZ = -pt.rightZ * 0.84 - pt.dirZ * 0.54;
       facingYaw = Math.atan2(faceX, faceZ);
     } else {
       const lateralOffset = def.side === 0 ? 0 : def.side * (pt.width + 1.35);
@@ -596,8 +597,13 @@ export function createCheckpoints({ scene, getTerrainHeight, onCapture, onComple
     const dy = Math.abs(vehiclePosition.y - current.position.y);
     const distSqXZ = dx * dx + dz * dz;
 
+    const isFinalShrine = activeIndex === shrines.length - 1;
+    const captureRadius = isFinalShrine
+      ? FINAL_CHECKPOINT_CAPTURE_RADIUS
+      : CHECKPOINT_CAPTURE_RADIUS;
+
     if (
-      distSqXZ <= CHECKPOINT_CAPTURE_RADIUS * CHECKPOINT_CAPTURE_RADIUS &&
+      distSqXZ <= captureRadius * captureRadius &&
       dy < 10.0
     ) {
       // Płynne przejście: obecna kapliczka delikatnie dogasa światłem w tle i powoli wypuszcza iskry,

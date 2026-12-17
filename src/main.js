@@ -1,4 +1,3 @@
-import './style.css';
 import * as THREE from 'three';
 import { createPhysicsWorld } from './physics.js';
 import { createAtmosphere } from './atmosphere.js';
@@ -116,6 +115,9 @@ let pendingWreckSummaryTimer = -1;
 let pendingWreckReason = null;
 let trailer = null;
 let gamePhase = 'mode-select'; // 'mode-select' | 'playing' | 'paused' | 'ended'
+let expeditionFinished = false;
+let parkingHoldTimer = 0;
+let parkingSlowHintShown = false;
 
 const vehicle = createVehicle({
   scene,
@@ -124,7 +126,7 @@ const vehicle = createVehicle({
   getTerrainHeight: terrain.getHeight,
   spawnPosition: { x: 0, z: 0 },
   onWreck(reason) {
-    if (checkpoints.isCompleted()) return;
+    if (expeditionFinished) return;
     effects.playCrashIgnition();
     pendingWreckReason = reason;
     // Krótkie 1.8 s opóźnienie, żeby zobaczyć jak auto zajmuje się ogniem i rozświetla las
@@ -161,6 +163,7 @@ const hudElements = {
   targetName: document.getElementById('hud-target-name'),
   distance: document.getElementById('hud-distance'),
   timer: document.getElementById('hud-timer'),
+  parkingHint: document.getElementById('hud-parking-hint'),
   toast: document.getElementById('hud-toast'),
   speed: document.getElementById('hud-speed'),
   speedBars: Array.from(document.querySelectorAll('#hud-speed-bars span')),
@@ -473,6 +476,10 @@ function restartToModeSelect() {
   pendingWreckSummaryTimer = -1;
   pendingWreckReason = null;
   compassInitialized = false;
+  expeditionFinished = false;
+  parkingHoldTimer = 0;
+  parkingSlowHintShown = false;
+  mountainShelter.setParkingActive(false);
 
   if (hudElements.toast) {
     hudElements.toast.classList.remove('is-visible');
@@ -674,14 +681,20 @@ const checkpoints = createCheckpoints({
       hudElements.checkpoints.textContent = `${collected} / ${total}`;
     }
     effects.playCheckpointChime();
-    showToast(
-      t('toastCheckpointCaptured', {
-        name: translateCheckpointName(name).toUpperCase(),
-      })
-    );
+    if (collected < total) {
+      showToast(
+        t('toastCheckpointCaptured', {
+          name: translateCheckpointName(name).toUpperCase(),
+        })
+      );
+    }
   },
   onComplete() {
-    openSummary({ isWreck: false });
+    // Ostatnia kapliczka zaliczona — teraz aktywujemy miejsce parkingowe przy schronisku!
+    parkingHoldTimer = 0;
+    parkingSlowHintShown = false;
+    mountainShelter.setParkingActive(true);
+    showToast(t('toastParkAtShelter'));
   },
 });
 
@@ -770,6 +783,16 @@ function devTeleportToCheckpoint(index) {
 }
 
 window.addEventListener('keydown', (event) => {
+  // Natychmiastowy 3 ms fade-out jeszcze przed rozpoczęciem przeładowania strony (Cmd+R / Ctrl+R / F5),
+  // żeby głośniki zdążyły zejść do zera przed zamknięciem bufora audio przy wysokich obrotach silnika!
+  if (
+    ((event.metaKey || event.ctrlKey) && event.code === 'KeyR') ||
+    event.code === 'F5'
+  ) {
+    effects.fadeOutForUnload();
+    return;
+  }
+
   if (event.code === 'F3' && !event.repeat) {
     event.preventDefault();
     toggleFpsOverlay();
@@ -827,7 +850,7 @@ function setHudText(key, el, value) {
 function updateHud(delta) {
   const isRunActive =
     gamePhase === 'playing' &&
-    !checkpoints.isCompleted() &&
+    !expeditionFinished &&
     !vehicle.isWrecked();
   if (isRunActive) {
     runTimeSeconds += delta;
@@ -839,6 +862,55 @@ function updateHud(delta) {
       distanceDrivenMeters += stepDist;
     }
     prevCarPosForDist.copy(carPos);
+
+    // Finał wyprawy: po zaliczeniu wszystkich 10 kapliczek gracz parkuje na stanowisku przy schronisku
+    if (checkpoints.isCompleted()) {
+      const inParkingBay = mountainShelter.isVehicleInParking(carPos);
+      const curSpeedKmh = vehicle.getSpeedKmh();
+      if (inParkingBay) {
+        if (curSpeedKmh <= 7) {
+          parkingHoldTimer += delta;
+          if (parkingHoldTimer >= 0.7) {
+            expeditionFinished = true;
+            mountainShelter.setParkingActive(false);
+            effects.playCheckpointChime();
+            openSummary({ isWreck: false });
+          }
+        } else {
+          parkingHoldTimer = 0;
+          if (!parkingSlowHintShown) {
+            parkingSlowHintShown = true;
+            showToast(t('toastParkSlowDown'));
+          }
+        }
+      } else {
+        parkingHoldTimer = 0;
+        parkingSlowHintShown = false;
+      }
+    }
+  }
+
+  // Stała podpowiedź pod kompasem, gdy gracz zbliża się do parkingu przy schronisku
+  if (hudElements.parkingHint) {
+    const carPos = vehicle.chassisMesh.position;
+    const distToPark = carPos.distanceTo(mountainShelter.parkingPosition);
+    const showParkHint =
+      gamePhase === 'playing' &&
+      !expeditionFinished &&
+      !vehicle.isWrecked() &&
+      checkpoints.isCompleted() &&
+      distToPark < 85;
+    hudElements.parkingHint.classList.toggle('is-hidden', !showParkHint);
+    if (showParkHint) {
+      const inBay = mountainShelter.isVehicleInParking(carPos);
+      const curSpd = vehicle.getSpeedKmh();
+      const hintStr = inBay
+        ? curSpd <= 7
+          ? t('hudParkingHintHolding')
+          : t('hudParkingHintStop')
+        : t('hudParkingHintApproach');
+      setHudText('parkingHint', hudElements.parkingHint, hintStr);
+    }
   }
 
   // Opóźnione pokazanie ekranu podsumowania po zapaleniu się auta
@@ -862,20 +934,27 @@ function updateHud(delta) {
     }
   }
 
-  // Kompas i dystans do kolejnego aktywnego checkpointu
+  // Kompas i dystans do kolejnego aktywnego checkpointu (lub miejsca parkingowego przy schronisku)
   const active = checkpoints.getActiveCheckpoint();
-  if (active) {
+  const compassTargetPos = active
+    ? active.position
+    : !expeditionFinished
+      ? mountainShelter.parkingPosition
+      : null;
+  const compassTargetLabel = active
+    ? translateCheckpointName(active.name).toUpperCase()
+    : !expeditionFinished
+      ? t('hudParkingTarget')
+      : null;
+
+  if (compassTargetPos && compassTargetLabel) {
     const carPos = vehicle.chassisMesh.position;
-    const tx = active.position.x - carPos.x;
-    const tz = active.position.z - carPos.z;
+    const tx = compassTargetPos.x - carPos.x;
+    const tz = compassTargetPos.z - carPos.z;
     const dist = Math.hypot(tx, tz);
 
     setHudText('distance', hudElements.distance, `${Math.round(dist)} M`);
-    setHudText(
-      'targetName',
-      hudElements.targetName,
-      translateCheckpointName(active.name).toUpperCase()
-    );
+    setHudText('targetName', hudElements.targetName, compassTargetLabel);
 
     // Kierunek względem przodu pojazdu (forwardDir zrzutowany na XZ) z płynnym obrotem strzałki
     const rightX = -forwardDir.z;
@@ -1782,7 +1861,11 @@ function onContextRestored() {
   startLoop();
 }
 
-function cleanupResources() {
+function onBeforeUnload() {
+  effects.fadeOutForUnload();
+}
+
+function cleanupResources(isPageUnload = false) {
   if (isDisposed) return;
   isDisposed = true;
   stopLoop();
@@ -1793,7 +1876,8 @@ function cleanupResources() {
   document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
   window.removeEventListener('blur', onWindowBlur);
   window.removeEventListener('resize', onWindowResize);
-  window.removeEventListener('pagehide', cleanupResources);
+  window.removeEventListener('beforeunload', onBeforeUnload);
+  window.removeEventListener('pagehide', onPageHide);
   renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
   renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
 
@@ -1802,28 +1886,37 @@ function cleanupResources() {
     trailer = null;
   }
   vehicle.dispose();
-  effects.dispose();
-  renderer.dispose();
-  if (typeof renderer.forceContextLoss === 'function') {
-    try {
-      renderer.forceContextLoss();
-    } catch {
-      // Kontext już zwolniony
+  effects.dispose({ closeContext: !isPageUnload });
+  // Przy normalnym reloadzie nie blokujemy wątku pagehide przez synchroniczne forceContextLoss()
+  // (przeglądarka sama zwalnia WebGL, a brak zawieszenia eliminuje underrun bufora CoreAudio!)
+  if (!isPageUnload) {
+    renderer.dispose();
+    if (typeof renderer.forceContextLoss === 'function') {
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // Kontekst już zwolniony
+      }
+    }
+    if (renderer.domElement.parentNode) {
+      renderer.domElement.parentNode.removeChild(renderer.domElement);
     }
   }
-  if (renderer.domElement.parentNode) {
-    renderer.domElement.parentNode.removeChild(renderer.domElement);
-  }
+}
+
+function onPageHide() {
+  cleanupResources(true);
 }
 
 document.addEventListener('visibilitychange', onVisibilityChange);
 window.addEventListener('blur', onWindowBlur);
-window.addEventListener('pagehide', cleanupResources);
+window.addEventListener('beforeunload', onBeforeUnload);
+window.addEventListener('pagehide', onPageHide);
 renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
 renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
 if (import.meta.hot) {
-  import.meta.hot.dispose(cleanupResources);
+  import.meta.hot.dispose(() => cleanupResources(false));
 }
 
 startLoop();

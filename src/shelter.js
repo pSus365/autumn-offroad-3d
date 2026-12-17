@@ -86,6 +86,35 @@ function createSnowflakeTexture() {
 }
 
 /**
+ * Tworzy teksturowaną alpejską tabliczkę parkingową "P" na drewnianym słupku przy schronisku.
+ */
+function createParkingSignTexture() {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#1c426b';
+  ctx.fillRect(0, 0, 128, 128);
+
+  ctx.strokeStyle = '#e8f1fa';
+  ctx.lineWidth = 7;
+  ctx.strokeRect(9, 9, 110, 110);
+
+  ctx.fillStyle = '#f2f6fb';
+  ctx.font = 'bold 78px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('P', 65, 68);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
  * Tworzy finałowy cel wyprawy: mocno zaśnieżone, oblodzone schronisko górskie
  * stojące ~15 j. za ostatnim checkpointem (Szczyt Góry, s = 1462 m),
  * obrócone frontem w stronę nadjeżdżającego gracza.
@@ -825,13 +854,11 @@ export function createMountainShelter({
     { x: 5.8, z: -2.0, sx: 2.2, sy: 1.15, sz: 2.7 },
     { x: -2.4, z: -4.2, sx: 3.1, sy: 1.2, sz: 1.8 },
     { x: 2.6, z: -4.3, sx: 2.9, sy: 1.1, sz: 1.9 },
-    // Zaspy na bokach placu przed schroniskiem (nie blokują dojazdu i zawracania)
-    { x: -10.2, z: 8.5, sx: 3.2, sy: 0.95, sz: 2.4 },
-    { x: -11.4, z: 2.0, sx: 3.0, sy: 1.1, sz: 2.8 },
+    // Zaspy na bokach placu przed schroniskiem (cała lewa strefa parkingu szeroko otwarta i czysta!)
+    { x: -15.6, z: 1.4, sx: 2.6, sy: 0.95, sz: 2.3 },
     { x: 10.6, z: 7.8, sx: 3.3, sy: 1.0, sz: 2.5 },
     { x: 11.2, z: 1.2, sx: 2.9, sy: 1.05, sz: 2.6 },
-    { x: -7.5, z: 13.8, sx: 2.8, sy: 0.85, sz: 2.0 },
-    { x: 8.4, z: 13.4, sx: 2.6, sy: 0.82, sz: 2.1 },
+    { x: 12.2, z: 13.4, sx: 2.6, sy: 0.82, sz: 2.1 },
   ];
 
   for (let i = 0; i < localDrifts.length; i++) {
@@ -841,6 +868,169 @@ export function createMountainShelter({
     drift.position.set(d.x, d.sy * 0.28, d.z);
     drift.rotation.y = i * 0.73;
     lodgeGroup.add(drift);
+  }
+
+  // =========================================================================
+  // 7b. MIEJSCE PARKINGOWE / STREFA DOSTAWY OBOK SCHRONISKA (FINAŁ WYPRAWY)
+  // =========================================================================
+  const parkLocalX = -9.0;
+  const parkLocalZ = 6.2;
+  const parkW = 5.2;
+  const parkL = 9.0;
+  const cosYaw = Math.cos(shelterYaw);
+  const sinYaw = Math.sin(shelterYaw);
+
+  function localToWorldXZ(lx, lz) {
+    return {
+      x: shelterX + lx * cosYaw + lz * sinYaw,
+      z: shelterZ - lx * sinYaw + lz * cosYaw,
+    };
+  }
+
+  function localGroundY(lx, lz) {
+    const w = localToWorldXZ(lx, lz);
+    return getTerrainHeight(w.x, w.z) - baseY;
+  }
+
+  const parkingCenterWorld = localToWorldXZ(parkLocalX, parkLocalZ);
+  const parkingPosition = new THREE.Vector3(
+    parkingCenterWorld.x,
+    getTerrainHeight(parkingCenterWorld.x, parkingCenterWorld.z) + 0.3,
+    parkingCenterWorld.z
+  );
+
+  // Materiały znaczników parkingu (ciepły bursztyn — subtelny przed 10. kapliczką, pulsujący gdy aktywny cel!)
+  const parkingBeaconMat = new THREE.MeshStandardMaterial({
+    color: 0xffd17a,
+    emissive: 0xff9e2c,
+    emissiveIntensity: 0.55,
+    roughness: 0.22,
+    metalness: 0.05,
+  });
+  const parkingOutlineMat = new THREE.MeshStandardMaterial({
+    color: 0xffd27a,
+    emissive: 0xff9e2c,
+    emissiveIntensity: 0.35,
+    roughness: 0.5,
+    metalness: 0.0,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+
+  const parkingGroup = new THREE.Group();
+  lodgeGroup.add(parkingGroup);
+
+  // 4 drewniane słupki narożne z ciepłymi bursztynowymi lampkami obrysowymi + odblaskiem
+  const bollardCorners = [
+    { x: parkLocalX - parkW / 2, z: parkLocalZ - parkL / 2 },
+    { x: parkLocalX + parkW / 2, z: parkLocalZ - parkL / 2 },
+    { x: parkLocalX - parkW / 2, z: parkLocalZ + parkL / 2 },
+    { x: parkLocalX + parkW / 2, z: parkLocalZ + parkL / 2 },
+  ];
+  const bollardPostGeo = new THREE.CylinderGeometry(0.085, 0.1, 0.92, 7);
+  const bollardCapGeo = new THREE.CylinderGeometry(0.095, 0.095, 0.14, 8);
+  const bollardSnowGeo = new THREE.ConeGeometry(0.115, 0.11, 7);
+
+  for (let i = 0; i < bollardCorners.length; i++) {
+    const bc = bollardCorners[i];
+    const gy = localGroundY(bc.x, bc.z);
+    const post = new THREE.Mesh(bollardPostGeo, timberMat);
+    post.position.set(bc.x, gy + 0.38, bc.z);
+    parkingGroup.add(post);
+
+    const lamp = new THREE.Mesh(bollardCapGeo, parkingBeaconMat);
+    lamp.position.set(bc.x, gy + 0.88, bc.z);
+    parkingGroup.add(lamp);
+
+    const capSnow = new THREE.Mesh(bollardSnowGeo, snowMat);
+    capSnow.position.set(bc.x, gy + 0.98, bc.z);
+    parkingGroup.add(capSnow);
+  }
+
+  // Narożne znaczniki obrysu stanowiska parkingowego tuż nad śniegiem (kształt litery L w każdym rogu)
+  const cornerLen = 1.45;
+  const lineW = 0.15;
+  const lineH = 0.04;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const cx = parkLocalX + sx * (parkW / 2 - 0.12);
+      const cz = parkLocalZ + sz * (parkL / 2 - 0.12);
+
+      const segX = new THREE.Mesh(new THREE.BoxGeometry(cornerLen, lineH, lineW), parkingOutlineMat);
+      const gx = cx - sx * (cornerLen / 2 - lineW / 2);
+      segX.position.set(gx, localGroundY(gx, cz) + 0.06, cz);
+      parkingGroup.add(segX);
+
+      const segZ = new THREE.Mesh(new THREE.BoxGeometry(lineW, lineH, cornerLen), parkingOutlineMat);
+      const gz = cz - sz * (cornerLen / 2 - lineW / 2);
+      segZ.position.set(cx, localGroundY(cx, gz) + 0.06, gz);
+      parkingGroup.add(segZ);
+    }
+  }
+
+  // Środkowe przerywane linie boczne stanowiska
+  for (const sx of [-1, 1]) {
+    const lx = parkLocalX + sx * (parkW / 2 - 0.12);
+    for (const dz of [-1.45, 1.45]) {
+      const lz = parkLocalZ + dz;
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(lineW, lineH, 1.5), parkingOutlineMat);
+      dash.position.set(lx, localGroundY(lx, lz) + 0.06, lz);
+      parkingGroup.add(dash);
+    }
+  }
+
+  // Drewniany alpejski znak "P" z małym zaśnieżonym daszkiem po zewnętrznej stronie stanowiska
+  const signX = parkLocalX - parkW / 2 - 0.65;
+  const signZ = parkLocalZ - parkL / 2 + 0.45;
+  const signGy = localGroundY(signX, signZ);
+
+  const signPost = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.075, 0.09, 2.35, 7),
+    timberMat
+  );
+  signPost.position.set(signX, signGy + 1.05, signZ);
+  parkingGroup.add(signPost);
+
+  const pTex = createParkingSignTexture();
+  const pBoardMat = new THREE.MeshStandardMaterial({
+    map: pTex,
+    color: 0xffffff,
+    emissive: 0x16304c,
+    emissiveIntensity: 0.45,
+    roughness: 0.45,
+    metalness: 0.12,
+  });
+  const pBoard = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.72, 0.08), pBoardMat);
+  pBoard.position.set(signX, signGy + 1.88, signZ + 0.04);
+  parkingGroup.add(pBoard);
+
+  const pFrame = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.82, 0.06), logMat);
+  pFrame.position.set(signX, signGy + 1.88, signZ + 0.01);
+  parkingGroup.add(pFrame);
+
+  // Mały daszek ze śniegiem nad znakiem "P"
+  const pRoof = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.1, 0.42), snowMat);
+  pRoof.position.set(signX, signGy + 2.34, signZ + 0.02);
+  pRoof.rotation.x = 0.18;
+  parkingGroup.add(pRoof);
+
+  let parkingActive = false;
+
+  function setParkingActive(active) {
+    parkingActive = Boolean(active);
+  }
+
+  function isVehicleInParking(carPos) {
+    // Transformacja pozycji auta do układu lokalnego schroniska (dokładny test prostokąta stanowiska)
+    const dx = carPos.x - shelterX;
+    const dz = carPos.z - shelterZ;
+    const lx = dx * cosYaw - dz * sinYaw;
+    const lz = dx * sinYaw + dz * cosYaw;
+    return (
+      Math.abs(lx - parkLocalX) <= parkW * 0.56 &&
+      Math.abs(lz - parkLocalZ) <= parkL * 0.54
+    );
   }
 
   // =========================================================================
@@ -915,9 +1105,20 @@ export function createMountainShelter({
   function update(delta) {
     elapsed += delta;
 
-    // Delikatne ciepłe migotanie okien i bujanie latarni na rampie
+    // Delikatne ciepłe migotanie okien, pulsujące znaczniki parkingu i bujanie latarni na rampie
     windowGlowMat.emissiveIntensity =
       2.8 + Math.sin(elapsed * 3.1) * 0.2 + Math.sin(elapsed * 6.7 + 0.5) * 0.1;
+
+    if (parkingActive) {
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.2);
+      parkingBeaconMat.emissiveIntensity = 1.65 + pulse * 1.15;
+      parkingOutlineMat.emissiveIntensity = 0.95 + pulse * 0.75;
+      parkingOutlineMat.opacity = 0.62 + pulse * 0.24;
+    } else {
+      parkingBeaconMat.emissiveIntensity = 0.5;
+      parkingOutlineMat.emissiveIntensity = 0.28;
+      parkingOutlineMat.opacity = 0.34;
+    }
 
     for (let i = 0; i < lanternPivots.length; i++) {
       lanternPivots[i].rotation.z = Math.sin(elapsed * 1.4 + i * 1.2) * 0.036;
@@ -1006,8 +1207,11 @@ export function createMountainShelter({
   return {
     group: shelterRoot,
     position: new THREE.Vector3(shelterX, baseY, shelterZ),
+    parkingPosition,
     body: shelterBody,
     lanternLights,
+    setParkingActive,
+    isVehicleInParking,
     setVisualCulled,
     setParticleScale,
     update(delta) {

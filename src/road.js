@@ -1238,10 +1238,10 @@ export function createRoadProps({ scene, world, groundMaterial, getTerrainHeight
     }
   }
 
-  // 10. Kamienny kopiec i drewniany maszt z flagą na szczycie (głęboko zakorzenione)
-  const summit = ROAD_WAYPOINTS[ROAD_WAYPOINTS.length - 1];
-  const cairnX = summit.x + 3.5;
-  const cairnZ = summit.z - 2.5;
+  // 10. Kamienny kopiec i drewniany maszt z flagą po prawej stronie szczytu (z dala od parkingu po lewej)
+  const summitPt = sampleRoadAtDistance(ROAD_TOTAL_LENGTH - 10);
+  const cairnX = summitPt.x + summitPt.rightX * 10.8 + summitPt.dirX * 7.5;
+  const cairnZ = summitPt.z + summitPt.rightZ * 10.8 + summitPt.dirZ * 7.5;
   const cairnHeights = sampleFootprintHeights(cairnX, cairnZ, 1.4, getTerrainHeight);
   const cairnY = cairnHeights.min;
   const cairnGroup = new THREE.Group();

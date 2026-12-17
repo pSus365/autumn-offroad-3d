@@ -334,6 +334,21 @@ canvas {
   opacity: 0.45;
 }
 
+.hud-parking-hint {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(255, 190, 82, 0.35);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #ffd37a;
+  text-shadow: 0 0 8px rgba(255, 168, 48, 0.72);
+}
+
+.hud-parking-hint.is-hidden {
+  display: none;
+}
+
 .hud-toast {
   margin-top: 0;
   font-size: 11px;
